@@ -8,7 +8,8 @@ import { LabelChip } from "@/components/board/LabelChip";
 import { useConfirm } from "@/components/Confirm";
 import { useToast } from "@/components/Toast";
 import { LABEL_COLORS } from "@/lib/constants";
-import { api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
+import { ApiError, api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
+import { KANBY_REFRESH_EVENT } from "@/lib/ai/events";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/client";
 import { dueState, formatDateTime, toDateInput, timeAgo } from "@/lib/format";
@@ -89,6 +90,26 @@ export function CardModal({
       alive = false;
     };
   }, [cardId]);
+
+  // The AI agent changed something: reload the card, keeping the text being typed. Close it if it was deleted.
+  const draft = useRef({ title, description });
+  draft.current = { title, description };
+  useEffect(() => {
+    const reload = async () => {
+      const before = cardRef.current;
+      try {
+        const { card: fresh } = await api<{ card: CardDetail }>(`/api/cards/${cardId}`);
+        cardRef.current = fresh;
+        setCard(fresh);
+        if (!before || draft.current.title === before.title) setTitle(fresh.title);
+        if (!before || draft.current.description === (before.description ?? "")) setDescription(fresh.description ?? "");
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) onClose();
+      }
+    };
+    window.addEventListener(KANBY_REFRESH_EVENT, reload);
+    return () => window.removeEventListener(KANBY_REFRESH_EVENT, reload);
+  }, [cardId, onClose]);
 
   // Auto-grow the title field.
   useEffect(() => {

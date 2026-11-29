@@ -19,6 +19,7 @@ import { appBaseUrl, initiateLoginUri, redirectUri } from "@/lib/kosmy-board/oid
 import { AdminTokenError, verifyBoardAdminToken, type JtiCache } from "@/lib/kosmy-board/admin-token";
 import type { AdminResult, AdminStats, CreateUserInput, UpdateUserInput } from "@/lib/admin/service";
 import type { KosmySettingsView, SaveKosmyInput, SaveKosmyResult } from "@/lib/kosmy-board/server";
+import { PROVIDERS, PROVIDER_LABELS, isAiReady, keyFor, KEY_ENV, type AiSettingsData, type AiSettingsInput, type Provider, type SaveAiResult } from "@/lib/ai/settings";
 
 export const PROTOCOL = "kosmy.board-admin.v1";
 export const ADMIN_API_PATH = "/api/kosmy-board/admin";
@@ -36,6 +37,7 @@ export type BoardAdminUserRow = {
   displayName: string;
   globalRole: "USER" | "ADMIN";
   active: boolean;
+  aiAccess?: boolean;
   createdAt: Date;
   _count: { ownedBoards: number };
 };
@@ -73,6 +75,11 @@ export type BoardAdminDeps = {
     /** Public sign-up: the admin page's setting, else ALLOW_REGISTRATION. */
     registration(): Promise<boolean>;
     setRegistration(open: boolean): Promise<void>;
+    /** AI agent settings (keys included: they never leave the server). */
+    aiSettings(): Promise<AiSettingsData>;
+    saveAiSettings(input: AiSettingsInput): Promise<SaveAiResult>;
+    /** Connection test; resolves with the message, rejects with a translated message. */
+    testAi(t: Translator): Promise<string>;
   };
   /** Temporary passwords (overridable in tests). */
   generatePassword?: () => string;
@@ -94,6 +101,7 @@ type Field = {
   help?: string;
   readOnly?: boolean;
   maxLength?: number;
+  options?: { value: string; label: string }[];
 };
 type Action = { id: string; label: string; description?: string; danger?: boolean; confirm?: string; fields?: Field[] };
 type Block =
@@ -373,6 +381,7 @@ const usersSection: SectionDef = {
         { key: "email", label: t("kbAdmin.users.email") },
         { key: "role", label: t("kbAdmin.users.role") },
         { key: "status", label: t("kbAdmin.users.status") },
+        { key: "ai", label: t("ai.admin.userBadge") },
         { key: "boards", label: t("kbAdmin.users.boards") },
         { key: "created", label: t("kbAdmin.users.created") },
       ],
@@ -386,18 +395,21 @@ const usersSection: SectionDef = {
             email: u.email,
             role: { text: admin ? t("admin.adminRole") : t("admin.userRole"), tone: admin ? "success" : "muted" },
             status: { text: u.active ? t("admin.active") : t("admin.inactive"), tone: u.active ? "success" : "danger" },
+            ai: u.aiAccess ? { text: t("kbAdmin.ai.yes"), tone: "success" } : { text: t("kbAdmin.ai.no"), tone: "muted" },
             boards: u._count.ownedBoards,
             created: formatDate(u.createdAt, locale),
           },
           // Same as Kanby's admin: no self-demotion, self-deactivation or self-deletion.
           actions: self
-            ? ["reset-password"]
-            : [admin ? "remove-admin" : "make-admin", "reset-password", u.active ? "deactivate" : "activate", "delete"],
+            ? [u.aiAccess ? "ai-off" : "ai-on", "reset-password"]
+            : [admin ? "remove-admin" : "make-admin", u.aiAccess ? "ai-off" : "ai-on", "reset-password", u.active ? "deactivate" : "activate", "delete"],
         };
       }),
       rowActions: [
         { id: "make-admin", label: t("admin.makeAdmin") },
         { id: "remove-admin", label: t("admin.removeAdmin") },
+        { id: "ai-on", label: t("ai.admin.grantAccess") },
+        { id: "ai-off", label: t("ai.admin.revokeAccess") },
         { id: "reset-password", label: t("admin.resetPassword"), confirm: t("kbAdmin.users.resetConfirm") },
         { id: "deactivate", label: t("admin.deactivate"), confirm: t("kbAdmin.users.deactivateConfirm") },
         { id: "activate", label: t("admin.activate") },
@@ -435,7 +447,7 @@ const usersSection: SectionDef = {
       };
     }
 
-    const known = ["make-admin", "remove-admin", "reset-password", "deactivate", "activate", "delete"];
+    const known = ["make-admin", "remove-admin", "ai-on", "ai-off", "reset-password", "deactivate", "activate", "delete"];
     if (!known.includes(action)) throw notFound(t);
     if (!row) throw new BoardAdminError(400, "invalid", t("kbAdmin.error.rowRequired"));
 
@@ -458,7 +470,9 @@ const usersSection: SectionDef = {
         ? { globalRole: "ADMIN" }
         : action === "remove-admin"
           ? { globalRole: "USER" }
-          : { active: action === "activate" };
+          : action === "ai-on" || action === "ai-off"
+            ? { aiAccess: action === "ai-on" }
+            : { active: action === "activate" };
     const r = await deps.admin.updateUser(me.id, { userId: row, ...change });
     if (!r.ok) throw fromResult(r, t);
     return { message: t("kbAdmin.users.updated", { name: r.value.displayName }) };
@@ -582,5 +596,116 @@ const kosmySection: SectionDef = {
   },
 };
 
-const SECTIONS: SectionDef[] = [overview, usersSection, boardsSection, kosmySection];
+const providerOptions = (none?: string) => [
+  ...(none ? [{ value: "", label: none }] : []),
+  ...PROVIDERS.map((p) => ({ value: p, label: PROVIDER_LABELS[p] })),
+];
+
+/** A password field for a provider's key; read-only when it comes from the environment. */
+function keyField(name: string, provider: Provider, s: AiSettingsData, t: Translator): Field {
+  const fromEnv = Boolean((process.env[KEY_ENV[provider]] ?? "").trim());
+  return {
+    name,
+    label: t(provider === "ollama" ? "ai.admin.keyOptional" : "ai.admin.key", { provider: PROVIDER_LABELS[provider] }),
+    type: "password",
+    maxLength: 500,
+    readOnly: fromEnv,
+    placeholder: fromEnv ? t("ai.admin.keyFromEnv", { variable: KEY_ENV[provider] }) : keyFor(s, provider) ? t("ai.admin.keyKeep") : t("ai.admin.keyPlaceholder"),
+    help: t("kbAdmin.ai.keyHelp"),
+  };
+}
+
+const aiSection: SectionDef = {
+  id: "ai-agent",
+  title: "kbAdmin.section.ai",
+  async build({ t }, deps) {
+    const s = await deps.admin.aiSettings();
+    const blocks: Block[] = [];
+    if (!s.enabled) blocks.push({ type: "notice", tone: "info", title: t("ai.admin.status.off"), text: t("kbAdmin.ai.offText") });
+    else if (!isAiReady(s)) blocks.push({ type: "notice", tone: "warning", title: t("ai.admin.status.incomplete"), text: t("kbAdmin.ai.incompleteText") });
+    const fields: Field[] = [
+      { name: "enabled", label: t("kbAdmin.ai.enabled"), type: "checkbox", value: s.enabled },
+      { name: "name", label: t("ai.admin.name"), type: "text", value: s.name, placeholder: t("ai.defaultName"), maxLength: 60 },
+      {
+        name: "access",
+        label: t("ai.admin.accessTitle"),
+        type: "select",
+        value: s.access,
+        options: (["all", "selected", "none"] as const).map((m) => ({ value: m, label: t(`ai.admin.access.${m}`) })),
+        help: t("kbAdmin.ai.accessHelp"),
+      },
+      { name: "provider", label: t("ai.admin.provider"), type: "select", value: s.provider, options: providerOptions() },
+      { name: "model", label: t("ai.admin.model"), type: "text", value: s.models[s.provider] ?? "", maxLength: 120, help: t("kbAdmin.ai.modelHelp") },
+      keyField("key", s.provider, s, t),
+      {
+        name: "effort",
+        label: t("ai.admin.effort"),
+        type: "select",
+        value: s.effort,
+        options: (["low", "medium", "high"] as const).map((x) => ({ value: x, label: t(`ai.admin.effort.${x}`) })),
+        help: t("ai.admin.effortHint"),
+      },
+      {
+        name: "fallbackProvider",
+        label: t("ai.admin.fallback"),
+        type: "select",
+        value: s.fallbackProvider,
+        options: providerOptions(t("ai.admin.fallbackNone")),
+        help: t("ai.admin.fallbackHint"),
+      },
+      { name: "fallbackModel", label: t("ai.admin.fallbackModel"), type: "text", value: s.fallbackModel, maxLength: 120 },
+    ];
+    if (s.fallbackProvider && s.fallbackProvider !== s.provider) fields.push(keyField("fallbackKey", s.fallbackProvider, s, t));
+    fields.push(
+      { name: "ollamaUrl", label: t("ai.admin.ollamaUrl"), type: "url", value: s.ollamaUrl, placeholder: "http://localhost:11434", maxLength: 500, help: t("ai.admin.ollamaUrlHint") },
+      { name: "allowDelete", label: t("ai.admin.allowDelete"), type: "checkbox", value: s.allowDelete, help: t("ai.admin.allowDeleteHint") },
+      { name: "allowAdmin", label: t("ai.admin.allowAdmin"), type: "checkbox", value: s.allowAdmin, help: t("ai.admin.allowAdminHint") },
+      { name: "instructions", label: t("ai.admin.instructions"), type: "textarea", value: s.instructions, maxLength: 4000, help: t("ai.admin.instructionsHint") },
+    );
+    blocks.push(
+      { type: "form", id: "ai", title: t("ai.admin.title"), description: t("ai.admin.desc"), action: "save-ai", submit: t("ai.admin.save"), fields },
+      { type: "actions", title: t("kbAdmin.ai.check"), items: [{ id: "test-ai", label: t("ai.admin.test"), description: t("kbAdmin.ai.testDescription") }] },
+    );
+    return { id: "ai-agent", title: t("kbAdmin.section.ai"), description: t("kbAdmin.ai.description"), blocks };
+  },
+  async act({ action, values }, { t }, deps) {
+    if (action === "save-ai") {
+      const s = await deps.admin.aiSettings();
+      const provider = typeof values.provider === "string" ? values.provider : s.provider;
+      const fallbackProvider = typeof values.fallbackProvider === "string" ? values.fallbackProvider : s.fallbackProvider;
+      // An empty password field keeps the saved key.
+      const keys: Record<string, string> = {};
+      if (typeof values.key === "string" && values.key.trim()) keys[provider] = values.key;
+      if (typeof values.fallbackKey === "string" && values.fallbackKey.trim() && fallbackProvider) keys[fallbackProvider] = values.fallbackKey;
+      const r = await deps.admin.saveAiSettings({
+        enabled: values.enabled,
+        name: values.name,
+        access: values.access,
+        provider,
+        models: typeof values.model === "string" ? { [provider]: values.model } : undefined,
+        effort: values.effort,
+        fallbackProvider,
+        fallbackModel: fallbackProvider ? values.fallbackModel : "",
+        ollamaUrl: values.ollamaUrl,
+        allowDelete: values.allowDelete,
+        allowAdmin: values.allowAdmin,
+        instructions: values.instructions,
+        ...(Object.keys(keys).length ? { keys } : {}),
+      });
+      if (!r.ok) throw new BoardAdminError(400, "invalid", t(`ai.settingsError.${r.error}`));
+      return { message: isAiReady(r.value) ? t("ai.admin.saved") : t("ai.admin.savedNotReady") };
+    }
+    if (action === "test-ai") {
+      try {
+        return { message: await deps.admin.testAi(t) };
+      } catch (e) {
+        throw new BoardAdminError(400, "invalid", (e as Error).message);
+      }
+    }
+    throw notFound(t);
+  },
+};
+
+const SECTIONS: SectionDef[] = [overview, usersSection, boardsSection, aiSection, kosmySection];
+
 export const SECTION_IDS = SECTIONS.map((s) => s.id);

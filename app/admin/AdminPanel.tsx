@@ -14,6 +14,7 @@ import {
   Search,
   Shield,
   ShieldOff,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -28,6 +29,8 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/client";
 import { translateApiError } from "@/lib/i18n";
 import { TimeAgo } from "@/components/TimeAgo";
+import type { PublicAiSettings } from "@/lib/ai/settings";
+import { AiSettingsCard } from "./AiSettingsCard";
 
 type Stats = { users: number; boards: number; activeTasks: number; completedTasks: number };
 type AdminUser = {
@@ -37,6 +40,7 @@ type AdminUser = {
   avatarUrl: string | null;
   globalRole: "USER" | "ADMIN";
   active: boolean;
+  aiAccess: boolean;
   createdAt: Date | string;
   _count: { ownedBoards: number };
 };
@@ -58,7 +62,7 @@ type AdminBoard = {
   _count: { cards: number; members: number };
 };
 
-type Tab = "users" | "boards" | "settings" | "kosmy";
+type Tab = "users" | "boards" | "settings" | "ai" | "kosmy";
 export type InstanceSettings = { allowRegistration: boolean; envDefault: boolean };
 
 export function AdminPanel({
@@ -68,6 +72,7 @@ export function AdminPanel({
   currentUserId,
   kosmy,
   settings,
+  ai,
 }: {
   users: AdminUser[];
   boards: AdminBoard[];
@@ -75,17 +80,20 @@ export function AdminPanel({
   currentUserId: string;
   kosmy: KosmyAdminSettings;
   settings: InstanceSettings;
+  ai: PublicAiSettings;
 }) {
   const { t } = useI18n();
   const [userList, setUserList] = useState(users);
   const [boardList, setBoardList] = useState(boards);
   const [showCreate, setShowCreate] = useState(false);
   const [tab, setTab] = useState<Tab>("users");
+  const [aiSettings, setAiSettings] = useState(ai);
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: "users", label: t("admin.users"), count: userList.length },
     { key: "boards", label: t("admin.allBoards"), count: boardList.length },
     { key: "settings", label: t("admin.settings") },
+    { key: "ai", label: t("ai.admin.tab") },
     { key: "kosmy", label: "Kosmy Board" },
   ];
 
@@ -131,6 +139,7 @@ export function AdminPanel({
         <UsersTable
           users={userList}
           currentUserId={currentUserId}
+          aiAccessMode={aiSettings.access}
           onChange={(u) => setUserList((list) => list.map((x) => (x.id === u.id ? { ...x, ...u } : x)))}
           onRemoved={(id) => {
             setUserList((list) => list.filter((x) => x.id !== id));
@@ -140,6 +149,7 @@ export function AdminPanel({
       )}
       {tab === "boards" && <BoardsTable boards={boardList} />}
       {tab === "settings" && <SettingsCard initial={settings} onCreateUser={() => setShowCreate(true)} />}
+      {tab === "ai" && <AiSettingsCard initial={aiSettings} onSaved={setAiSettings} />}
       {tab === "kosmy" && <KosmyBoardSettingsCard initial={kosmy} />}
 
       <CreateUserModal open={showCreate} onClose={() => setShowCreate(false)} onCreated={(u) => setUserList((list) => [u, ...list])} />
@@ -162,11 +172,13 @@ function StatCard({ label, value, icon }: { label: string; value: number; icon: 
 function UsersTable({
   users,
   currentUserId,
+  aiAccessMode,
   onChange,
   onRemoved,
 }: {
   users: AdminUser[];
   currentUserId: string;
+  aiAccessMode: PublicAiSettings["access"];
   onChange: (u: Partial<AdminUser> & { id: string }) => void;
   onRemoved: (id: string) => void;
 }) {
@@ -181,7 +193,7 @@ function UsersTable({
     return s ? users.filter((u) => u.displayName.toLowerCase().includes(s) || u.email.toLowerCase().includes(s)) : users;
   }, [users, q]);
 
-  async function update(u: AdminUser, body: { active?: boolean; globalRole?: "USER" | "ADMIN" }) {
+  async function update(u: AdminUser, body: { active?: boolean; globalRole?: "USER" | "ADMIN"; aiAccess?: boolean }) {
     try {
       await apiPatch("/api/admin/users", { userId: u.id, ...body });
       onChange({ id: u.id, ...body });
@@ -208,6 +220,9 @@ function UsersTable({
 
   return (
     <div className="space-y-3">
+      {aiAccessMode !== "selected" && (
+        <p className="text-xs text-muted">{t(aiAccessMode === "all" ? "ai.admin.usersHintAll" : "ai.admin.usersHintNone")}</p>
+      )}
       <label className="relative block max-w-xs">
         <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
         <input value={q} onChange={(e) => setQ(e.target.value)} className="input pl-9" placeholder={t("admin.searchUsers")} aria-label={t("admin.searchUsers")} />
@@ -231,6 +246,17 @@ function UsersTable({
                     <TimeAgo date={u.createdAt} prefix={(when) => t("admin.joined", { when })} />
                   </p>
                 </div>
+                {aiAccessMode === "selected" && (
+                  <button
+                    type="button"
+                    onClick={() => update(u, { aiAccess: !u.aiAccess })}
+                    aria-pressed={u.aiAccess}
+                    title={u.aiAccess ? t("ai.admin.userHasAccess") : t("ai.admin.userNoAccess")}
+                    className={cn("badge transition-colors", u.aiAccess ? "bg-accent-soft text-accent-fg" : "bg-sunken text-faint hover:text-muted")}
+                  >
+                    <Sparkles size={12} /> {t("ai.admin.userBadge")}
+                  </button>
+                )}
                 <span className={cn("badge hidden sm:inline-flex", u.globalRole === "ADMIN" ? "bg-accent-soft text-accent-fg" : "bg-sunken text-muted")}>
                   {u.globalRole === "ADMIN" ? t("admin.adminRole") : t("admin.userRole")}
                 </span>
@@ -256,6 +282,15 @@ function UsersTable({
                         }}
                       >
                         {u.globalRole === "ADMIN" ? t("admin.removeAdmin") : t("admin.makeAdmin")}
+                      </MenuItem>
+                      <MenuItem
+                        icon={<Sparkles size={15} />}
+                        onClick={() => {
+                          close();
+                          update(u, { aiAccess: !u.aiAccess });
+                        }}
+                      >
+                        {u.aiAccess ? t("ai.admin.revokeAccess") : t("ai.admin.grantAccess")}
                       </MenuItem>
                       <MenuItem icon={<KeyRound size={15} />} onClick={() => { close(); setResetFor(u); }}>
                         {t("admin.resetPassword")}

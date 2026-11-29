@@ -7,15 +7,17 @@ import { getKosmySettingsView } from "@/lib/kosmy-board/server";
 import { headers } from "next/headers";
 import { appBaseUrl, initiateLoginUri, redirectUri } from "@/lib/kosmy-board/oidc";
 import { registrationAllowed, registrationAllowedByEnv } from "@/lib/registration";
+import { getAiSettings, publicAiSettings } from "@/lib/ai/settings";
 
 export default async function AdminPage() {
   const user = await requirePageUser({ path: "/admin", admin: true });
 
-  const [users, boards, stats, kosmyView] = await Promise.all([
+  const [users, boards, stats, kosmyView, ai] = await Promise.all([
     listAdminUsers(),
     listAdminBoards(),
     getAdminStats(),
     getKosmySettingsView(),
+    getAiSettings(),
   ]);
 
   // Kosmy Board sign-in settings. The client secret is never sent to the browser.
@@ -34,7 +36,7 @@ export default async function AdminPage() {
 
   return (
     <AppShell active="admin" title={getServerTranslator()("admin.title")}>
-      <AdminPanel users={users} boards={boards} stats={stats} currentUserId={user.id} kosmy={kosmy} settings={settings} />
+      <AdminPanel users={users} boards={boards} stats={stats} currentUserId={user.id} kosmy={kosmy} settings={settings} ai={publicAiSettings(ai)} />
     </AppShell>
   );
 }

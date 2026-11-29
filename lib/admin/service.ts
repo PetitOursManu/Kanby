@@ -22,6 +22,7 @@ export const ADMIN_USER_SELECT = {
   avatarUrl: true,
   globalRole: true,
   active: true,
+  aiAccess: true,
   createdAt: true,
   _count: { select: { ownedBoards: true, apiTokens: true } },
 } as const;
@@ -85,13 +86,14 @@ export async function createUserAsAdmin(input: CreateUserInput): Promise<AdminRe
   return { ok: true, value: user };
 }
 
-export type UpdateUserInput = { userId?: unknown; active?: unknown; globalRole?: unknown; password?: unknown };
+export type UpdateUserInput = { userId?: unknown; active?: unknown; globalRole?: unknown; password?: unknown; aiAccess?: unknown };
 
 /**
  * Update an account:
  *  - active: enable / disable the account (never yourself)
  *  - globalRole: "USER" | "ADMIN" (you can't demote yourself)
  *  - password: set a temporary password; the user must change it at next login
+ *  - aiAccess: may use the AI agent (when its access is "selected users")
  */
 export async function updateUserAsAdmin(actorId: string, input: UpdateUserInput): Promise<AdminResult<AdminUserRow>> {
   if (typeof input.userId !== "string") return fail(400, "userId requis");
@@ -100,7 +102,7 @@ export async function updateUserAsAdmin(actorId: string, input: UpdateUserInput)
   if (!target) return fail(404, "Utilisateur introuvable");
   const self = target.id === actorId;
 
-  const data: { active?: boolean; globalRole?: "USER" | "ADMIN"; passwordHash?: string; mustChangePwd?: boolean } = {};
+  const data: { active?: boolean; globalRole?: "USER" | "ADMIN"; passwordHash?: string; mustChangePwd?: boolean; aiAccess?: boolean } = {};
   if (input.active !== undefined) {
     if (typeof input.active !== "boolean") return fail(400, "active invalide");
     if (self && !input.active) return fail(400, "Vous ne pouvez pas vous désactiver");
@@ -117,6 +119,10 @@ export async function updateUserAsAdmin(actorId: string, input: UpdateUserInput)
     }
     data.passwordHash = await hashPassword(input.password);
     data.mustChangePwd = true;
+  }
+  if (input.aiAccess !== undefined) {
+    if (typeof input.aiAccess !== "boolean") return fail(400, "aiAccess invalide");
+    data.aiAccess = input.aiAccess;
   }
   if (Object.keys(data).length === 0) return fail(400, "Rien à modifier");
 

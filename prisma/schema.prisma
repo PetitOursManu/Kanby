@@ -50,6 +50,8 @@ model User {
   kosmySub         String?    @unique
   /// Interface language ("fr" | "en"), used to localize notifications.
   locale           String?
+  /// May use the AI agent when its access mode is "selected" (admin page).
+  aiAccess         Boolean    @default(false)
   createdAt        DateTime   @default(now())
 
   ownedBoards      Board[]        @relation("BoardOwner")
@@ -83,6 +85,38 @@ model AppSettings {
   /// Public sign-up. null = follow the ALLOW_REGISTRATION env var.
   allowRegistration Boolean?
   updatedAt         DateTime @updatedAt
+}
+
+/// AI agent settings edited from the admin page. Single row (id = 1).
+/// API keys never leave the server; ANTHROPIC_API_KEY, OPENROUTER_API_KEY,
+/// OPENAI_API_KEY, MISTRAL_API_KEY and OLLAMA_API_KEY override the saved keys.
+model AiSettings {
+  id               Int      @id @default(1)
+  enabled          Boolean  @default(true)
+  /// Name shown in the chat window.
+  name             String   @default("")
+  /// Who may use the agent: "all", "none" or "selected" (users with aiAccess).
+  access           String   @default("selected")
+  /// anthropic | openrouter | openai | mistral | ollama
+  provider         String   @default("anthropic")
+  /// Model per provider: { "anthropic": "claude-opus-5-5", ... }
+  models           Json     @default("{}")
+  /// API key per provider. Never sent to the browser.
+  keys             Json     @default("{}")
+  /// Address of the Ollama (or other OpenAI-compatible) server.
+  ollamaUrl        String   @default("")
+  /// Fallback model, used for one message when the main one does not answer.
+  fallbackProvider String   @default("")
+  fallbackModel    String   @default("")
+  /// Claude reasoning effort: low | medium | high
+  effort           String   @default("medium")
+  /// Extra instructions from the admin, added to the system prompt.
+  instructions     String   @default("")
+  /// The agent may delete things (always after the user clicks Confirm).
+  allowDelete      Boolean  @default(true)
+  /// For administrators, the agent may also use the admin tools.
+  allowAdmin       Boolean  @default(true)
+  updatedAt        DateTime @updatedAt
 }
 
 model ApiToken {

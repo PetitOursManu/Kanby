@@ -2,6 +2,8 @@ import { getSessionUser } from "@/lib/auth/session";
 import { getServerLocale } from "@/lib/i18n/server";
 import { I18nProvider } from "@/lib/i18n/client";
 import { prisma } from "@/lib/prisma";
+import { getTranslator } from "@/lib/i18n";
+import { agentName, canUseAgent, getAiSettings, isAiReady } from "@/lib/ai/settings";
 import { ShellFrame, type NavKey } from "@/components/ShellFrame";
 
 /**
@@ -25,17 +27,24 @@ export async function AppShell({
   const user = await getSessionUser();
   if (!user) return null;
 
-  const recent = await prisma.board.findMany({
+  const locale = getServerLocale();
+  const [recent, ai] = await Promise.all([
+    prisma.board.findMany({
     where: { OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }] },
     orderBy: { updatedAt: "desc" },
     take: 5,
     select: { id: true, name: true, type: true },
-  });
+    }),
+    getAiSettings(),
+  ]);
+  // The AI agent's window, for the people the admin gave access to (once it is configured).
+  const agent = canUseAgent(user, ai) && isAiReady(ai) ? { name: agentName(ai, getTranslator(locale)("ai.defaultName")) } : null;
 
   return (
-    <I18nProvider locale={getServerLocale()}>
+    <I18nProvider locale={locale}>
       <ShellFrame
-        user={{ displayName: user.displayName, avatarUrl: user.avatarUrl, isAdmin: user.globalRole === "ADMIN" }}
+        user={{ id: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, isAdmin: user.globalRole === "ADMIN" }}
+        agent={agent}
         recent={recent}
         active={active}
         wide={wide}

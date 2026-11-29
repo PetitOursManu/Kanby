@@ -951,6 +951,55 @@ Global statistics.
 
 ---
 
+## AI agent
+
+The agent answers the people the admin gave access to (Admin → AI agent). Its
+tools call the routes above, as the user, so they follow the same rules.
+
+### POST /api/ai/chat
+
+Body: `{ "messages": [{ "role": "user" | "assistant", "content": "..." }], "context"?: { "path", "boardId", "cardId" } }`
+(last 30 messages, the last one from the user).
+
+Response `200`:
+```json
+{
+  "reply": "Le tableau **Courses** est prêt.",
+  "actions": ["Tableau « Courses » créé"],
+  "confirmations": [{ "id": "…", "title": "Supprimer cette carte ?", "detail": "« … »" }],
+  "reveals": [{ "label": "Mot de passe temporaire de lea@…", "value": "…" }],
+  "navigate": "/boards/…" ,
+  "changed": true,
+  "fallback": null
+}
+```
+`403` no access · `400` not configured · `424` the AI provider failed (message in the
+user's language) · `429` more than 20 messages a minute.
+
+### POST /api/ai/confirm
+
+Body: `{ "id": "<confirmation id>", "accept": true | false }`. Runs (or drops) a
+deletion the agent prepared. Only the person who asked, within 30 minutes, once.
+`410` unknown or expired.
+
+### GET /api/admin/ai · PATCH /api/admin/ai
+
+Admin only. Settings: `enabled`, `name`, `access` (`all` | `selected` | `none`),
+`provider` (`anthropic` | `openrouter` | `openai` | `mistral` | `ollama`), `models`
+(one per provider), `keys` (a string sets a key, `""`/`null` removes it, absent keeps
+it — keys are never returned, only `{ set, source, variable }`), `ollamaUrl`,
+`fallbackProvider`, `fallbackModel`, `effort` (`low` | `medium` | `high`),
+`instructions`, `allowDelete`, `allowAdmin`.
+
+Per-user access: `PATCH /api/admin/users` with `{ "userId", "aiAccess": true }`.
+
+### POST /api/admin/ai/test · GET /api/admin/ai/models?provider=
+
+A tiny exchange with the saved model (and the fallback); the models of a provider
+that can use tools.
+
+---
+
 ## Widget
 
 ### GET /api/widget/summary

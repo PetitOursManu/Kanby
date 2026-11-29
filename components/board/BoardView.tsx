@@ -15,7 +15,8 @@ import { Avatar } from "@/components/Avatar";
 import { Menu, MenuItem, MenuSeparator } from "@/components/Menu";
 import { useConfirm } from "@/components/Confirm";
 import { useToast } from "@/components/Toast";
-import { api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
+import { ApiError, api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
+import { KANBY_REFRESH_EVENT } from "@/lib/ai/events";
 import { cn } from "@/lib/utils";
 import { priorityOf } from "@/lib/constants";
 import { useI18n } from "@/lib/i18n/client";
@@ -127,6 +128,24 @@ export function BoardView({
     const id = searchParams.get("card");
     if (id) setOpenCardId(id);
   }, [searchParams]);
+
+  // The AI agent changed something: reload the board (back to the list if it no longer exists or was left).
+  useEffect(() => {
+    const reload = async () => {
+      try {
+        const { board: fresh } = await api<{ board: BoardData }>(`/api/boards/${board.id}`);
+        setName(fresh.name);
+        setType(fresh.type);
+        setColumns(fresh.columns);
+        setLabels(fresh.labels);
+        setMembers(fresh.members);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 403)) router.replace("/boards");
+      }
+    };
+    window.addEventListener(KANBY_REFRESH_EVENT, reload);
+    return () => window.removeEventListener(KANBY_REFRESH_EVENT, reload);
+  }, [board.id, router]);
 
   // "/" focuses the filter.
   useEffect(() => {

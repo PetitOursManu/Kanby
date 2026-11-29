@@ -26,16 +26,17 @@ export async function POST(req: NextRequest) {
 }
 
 /**
- * Update a user. Body: { userId, active?, globalRole?, password? }.
+ * Update a user. Body: { userId, active?, globalRole?, password?, aiAccess? }.
  *  - active: enable / disable the account (never yourself)
  *  - globalRole: "USER" | "ADMIN" (you can't demote yourself)
  *  - password: set a temporary password; the user must change it at next login
+ *  - aiAccess: may use the AI agent
  */
 export async function PATCH(req: NextRequest) {
   const auth = await requireAdmin(req);
   if ("error" in auth) return auth.error;
 
-  const body = await readJson<{ userId: string; active: boolean; globalRole: "USER" | "ADMIN"; password: string }>(req);
+  const body = await readJson<{ userId: string; active: boolean; globalRole: "USER" | "ADMIN"; password: string; aiAccess: boolean }>(req);
   if (!body) return badRequest("userId requis");
 
   const result = await updateUserAsAdmin(auth.user.id, body);

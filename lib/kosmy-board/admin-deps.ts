@@ -15,6 +15,9 @@ import {
 import { JtiCache } from "@/lib/kosmy-board/admin-token";
 import type { BoardAdminDeps } from "@/lib/kosmy-board/admin";
 import { registrationAllowed, setRegistrationAllowed } from "@/lib/registration";
+import { getAiSettings, saveAiSettings } from "@/lib/ai/settings";
+import { testConnection } from "@/lib/ai/agent";
+import { AiError } from "@/lib/ai/providers";
 
 /**
  * One per server process: a token is accepted only once. Shared with the
@@ -39,5 +42,14 @@ export const boardAdminDeps: BoardAdminDeps = {
     disableKosmy: disableKosmySettings,
     registration: registrationAllowed,
     setRegistration: setRegistrationAllowed,
+    aiSettings: getAiSettings,
+    saveAiSettings,
+    async testAi(t) {
+      try {
+        return await testConnection(t);
+      } catch (e) {
+        throw new Error(e instanceof AiError ? t(e.key, e.vars) : t("ai.error.unexpected"));
+      }
+    },
   },
 };

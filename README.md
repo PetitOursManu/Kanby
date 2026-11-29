@@ -23,7 +23,7 @@
 - [Installer avec Docker Compose](#installer-avec-docker-compose)
 - [Mise à jour](#mise-à-jour) · [Sauvegarde](#sauvegarde)
 - [Variables d'environnement](#variables-denvironnement)
-- [Administration](#administration) · [Kosmy Board](#se-connecter-avec-kosmy-board-optionnel) · [Admin dans Kosmy Board](#admin-dans-kosmy-board) · [Utilisateurs gérés par Kosmy Board](#utilisateurs-gérés-par-kosmy-board)
+- [Agent IA](#agent-ia) · [Administration](#administration) · [Kosmy Board](#se-connecter-avec-kosmy-board-optionnel) · [Admin dans Kosmy Board](#admin-dans-kosmy-board) · [Utilisateurs gérés par Kosmy Board](#utilisateurs-gérés-par-kosmy-board)
 - [API mobile & intégrations](#api-mobile--intégrations) · [Widget Dashy](#widget-dashy-optionnel)
 - [Tests](#tests) · [Développement](#développement-sans-docker) · [Stack](#stack-technique)
 
@@ -62,6 +62,9 @@
 - **Français / anglais**, sélecteur sur la page de connexion et dans le profil
 - **Mobile** : colonnes en défilement horizontal, menu latéral, fenêtres en
   bas d'écran
+- **Agent IA** en bas à droite : il crée, range et met à jour les tableaux et
+  les cartes à la demande (Claude, OpenRouter, OpenAI, Mistral ou Ollama).
+  L'admin choisit qui y a accès — voir [Agent IA](#agent-ia)
 - **Admin** : utilisateurs (rôles, mot de passe temporaire, désactivation,
   suppression), tous les tableaux en lecture seule, statistiques
 - **API complète** par token `kbt_…` — voir [`API.md`](./API.md)
@@ -262,8 +265,50 @@ cat sauvegarde.sql | docker compose exec -T db psql -U kanby kanby
 | `DEFAULT_ADMIN_NAME` | Nom affiché de l'admin | `Administrateur` |
 | `ALLOW_REGISTRATION` | Valeur de départ des inscriptions publiques (`false` = fermées). Le réglage **Admin → Réglages** a ensuite priorité | `true` |
 | `AUTO_ADMIN_FIRST` | Le 1er inscrit devient admin (dev) | `false` |
+| `ANTHROPIC_API_KEY` · `OPENROUTER_API_KEY` · `OPENAI_API_KEY` · `MISTRAL_API_KEY` · `OLLAMA_API_KEY` | Clés de l'[agent IA](#agent-ia). Prioritaires sur celles saisies dans **Admin → Agent IA** | *(vide)* |
+| `OLLAMA_BASE_URL` | Adresse du serveur Ollama de l'agent IA (prioritaire sur le réglage) | `http://localhost:11434` |
+| `KANBY_TZ` | Fuseau horaire qui donne « aujourd'hui » à l'agent IA | `Europe/Paris` |
 
 ---
+
+## Agent IA
+
+Un assistant s'ouvre avec le bouton ✨ en bas à droite. On lui parle normalement
+(« crée un tableau Déménagement avec une colonne Cartons », « qu'est-ce que j'ai à
+faire cette semaine ? », « déplace les cartes de Léa dans Terminé »…) et il agit :
+tableaux, colonnes, cartes (échéance, importance, assignation, étiquettes, checklist),
+commentaires, membres, notifications, nom affiché, et le calendrier (Kanban du jour ou
+de la semaine, report des tâches à un autre jour, historique des dates). Il sait quel tableau et quelle carte sont ouverts,
+et l'écran se met à jour tout seul.
+
+**Réglages** : **Admin → Agent IA** (ou la section « Agent IA » de l'admin dans Kosmy Board).
+
+- **Fournisseur** : Claude (Anthropic), OpenRouter, OpenAI, Mistral ou Ollama (un modèle
+  sur votre propre serveur, sans clé). Le bouton **Liste** propose les modèles qui savent
+  utiliser des outils. Avec Claude, un niveau de réflexion.
+- **Modèle de secours** : pris le temps d'un message quand le modèle principal ne répond pas.
+- **Qui y a accès** : *tout le monde*, *personne* ou *les comptes choisis* — badge **IA**
+  à cocher dans l'onglet **Utilisateurs** (les nouveaux comptes n'y ont pas accès).
+- **Ce qu'il peut faire** : supprimer (après confirmation), et, pour les administrateurs,
+  administrer (comptes, accès à l'agent, inscriptions). Des consignes libres s'ajoutent
+  à ses instructions.
+- **Tester la connexion** vérifie la clé et le modèle (et le secours).
+
+**Garde-fous** :
+- les clés restent sur le serveur, le navigateur ne les voit jamais ;
+- l'agent agit **avec les droits de la personne** qui lui parle : il passe par les mêmes
+  routes que l'interface, avec les mêmes vérifications (un membre ne peut pas supprimer
+  une colonne, un admin ne modifie pas un tableau dont il n'est pas membre…) ;
+- **aucune suppression sans clic** : l'agent prépare la suppression, un bouton
+  **Confirmer** apparaît dans la discussion (valable 30 minutes, pour la personne qui l'a
+  demandée seulement) ;
+- les mots de passe temporaires (création de compte) s'affichent dans la discussion
+  avec « Copier » et ne sont **jamais envoyés au fournisseur d'IA** ;
+- le contenu des cartes et des commentaires est traité comme une donnée, pas comme
+  une consigne.
+
+La conversation reste dans l'onglet du navigateur (fermer l'onglet l'efface) ; les
+messages et le contenu lu par l'agent sont envoyés au fournisseur choisi.
 
 ## Administration
 
@@ -274,6 +319,7 @@ Le compte admin a accès au menu **Admin** :
 - statistiques (utilisateurs, tableaux, tâches actives / terminées) ;
 - **Réglages** : ouvrir ou fermer les inscriptions publiques d'un clic
   (fermées : seuls les admins créent les comptes) ;
+- **Agent IA** : fournisseur, modèle, clés, accès (voir [Agent IA](#agent-ia)) ;
 - connexion avec Kosmy Board.
 
 ## Se connecter avec Kosmy Board (optionnel)
@@ -302,6 +348,8 @@ Avec la connexion Kosmy Board réglée, l'administration de Kanby s'affiche auss
 - **Utilisateurs** : création (mot de passe temporaire affiché une seule fois), rôle admin,
   réinitialisation du mot de passe, désactivation, suppression ;
 - **Tableaux** : la liste de tous les tableaux, avec un lien vers chacun ;
+- **Agent IA** : les réglages de l'agent (les clés ne sont jamais renvoyées) ; l'accès
+  compte par compte se donne dans **Utilisateurs** ;
 - **Kosmy Board** : les réglages de la connexion (le secret client n'est jamais renvoyé).
 
 Prérequis : la [connexion avec Kosmy Board](#se-connecter-avec-kosmy-board-optionnel) est réglée,

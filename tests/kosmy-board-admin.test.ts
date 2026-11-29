@@ -12,7 +12,7 @@ import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair, type JWK } from
 type Row = Record<string, any>;
 
 const { db, fakePrisma } = vi.hoisted(() => {
-  const db = { users: [] as Row[], boards: [] as Row[], settings: null as Row | null, app: null as Row | null, seq: 0 };
+  const db = { users: [] as Row[], boards: [] as Row[], settings: null as Row | null, app: null as Row | null, ai: null as Row | null, seq: 0 };
   const matches = (x: Row, where: Row) => Object.entries(where).every(([k, v]) => x[k] === v);
   const view = (u: Row, select?: Row) => {
     if (!select) return { ...u };
@@ -59,6 +59,12 @@ const { db, fakePrisma } = vi.hoisted(() => {
       findUnique: async () => db.app,
       upsert: async ({ create, update }: Row) => {
         db.app = db.app ? { ...db.app, ...update } : { ...create };
+      },
+    },
+    aiSettings: {
+      findUnique: async () => db.ai,
+      upsert: async ({ create, update }: Row) => {
+        db.ai = db.ai ? { ...db.ai, ...update } : { ...create };
       },
     },
     kosmyBoardSettings: {
@@ -109,6 +115,8 @@ beforeEach(() => {
   ].map((u) => ({ passwordHash: "x", mustChangePwd: false, avatarUrl: null, ...u }));
   db.boards = [{ id: "b1", name: "Roadmap", type: "TEAM", ownerId: "bob", updatedAt: new Date("2026-05-01") }];
   db.settings = { id: 1, issuer: ISSUER, clientId: CLIENT_ID, clientSecret: "the-client-secret", autoCreate: false };
+  db.ai = null;
+  delete process.env.ANTHROPIC_API_KEY;
   // Real wiring, except the network: discovery answers with the fake Board's keys.
   deps = {
     ...boardAdminDeps,
@@ -182,7 +190,7 @@ describe("summary", () => {
     expect(r.json.app).toMatchObject({ name: "Kanby" });
     expect(typeof r.json.app.version).toBe("string");
     expect(r.json.user).toEqual({ name: "Ada", role: "Administrateur" });
-    expect(r.json.sections.map((s: any) => s.id)).toEqual(["overview", "users", "boards", "kosmy-board"]);
+    expect(r.json.sections.map((s: any) => s.id)).toEqual(["overview", "users", "boards", "ai-agent", "kosmy-board"]);
     expect(r.json.sections[0].title).toBe("Vue d'ensemble");
   });
 
@@ -309,9 +317,9 @@ describe("sections", () => {
     expect(table.rows).toHaveLength(4);
     const me = table.rows.find((x: any) => x.id === "admin");
     expect(me.cells.name).toBe("Ada (vous)");
-    expect(me.actions).toEqual(["reset-password"]); // never demote, disable or delete yourself
+    expect(me.actions).toEqual(["ai-on", "reset-password"]); // never demote, disable or delete yourself
     const bob = table.rows.find((x: any) => x.id === "bob");
-    expect(bob.actions).toEqual(["make-admin", "reset-password", "deactivate", "delete"]);
+    expect(bob.actions).toEqual(["make-admin", "ai-on", "reset-password", "deactivate", "delete"]);
     expect(bob.cells.role).toEqual({ text: "Utilisateur", tone: "muted" });
     expect(table.rowActions.find((a: any) => a.id === "delete")).toMatchObject({ danger: true, confirm: expect.any(String) });
     expect(table.actions[0].id).toBe("create-user");
@@ -334,6 +342,20 @@ describe("sections", () => {
     const secret = form.fields.find((f: any) => f.name === "clientSecret");
     expect(secret.type).toBe("password");
     expect(secret).not.toHaveProperty("value");
+  });
+
+  it("ai-agent: settings form, the API key is never sent", async () => {
+    db.ai = { id: 1, enabled: true, name: "", access: "selected", provider: "anthropic", models: { anthropic: "claude-opus-5-5" }, keys: { anthropic: "sk-ant-secret-key" }, ollamaUrl: "", fallbackProvider: "", fallbackModel: "", effort: "medium", instructions: "", allowDelete: true, allowAdmin: true };
+    const r = await call(`${ADMIN_PATH}/ai-agent`);
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.json)).not.toContain("sk-ant-secret-key");
+    const form = r.json.blocks.find((b: any) => b.type === "form");
+    const key = form.fields.find((f: any) => f.name === "key");
+    expect(key.type).toBe("password");
+    expect(key).not.toHaveProperty("value");
+    expect(form.fields.find((f: any) => f.name === "access").options.map((o: any) => o.value)).toEqual(["all", "selected", "none"]);
+    // Configured: no "needs setup" notice.
+    expect(r.json.blocks.some((b: any) => b.type === "notice")).toBe(false);
   });
 
   it("unknown or malformed sections give 404", async () => {
@@ -367,6 +389,34 @@ describe("actions", () => {
     expect(db.users.find((u) => u.id === "bob")!.globalRole).toBe("ADMIN");
     const bob = r.json.section.blocks.find((b: any) => b.type === "table").rows.find((x: any) => x.id === "bob");
     expect(bob.actions[0]).toBe("remove-admin");
+  });
+
+  it("ai-on / ai-off give or remove access to the AI agent", async () => {
+    const r = await post("users", { action: "ai-on", row: "bob" });
+    expect(r.status).toBe(200);
+    expect(db.users.find((u) => u.id === "bob")!.aiAccess).toBe(true);
+    const bob = r.json.section.blocks.find((b: any) => b.type === "table").rows.find((x: any) => x.id === "bob");
+    expect(bob.actions).toContain("ai-off");
+    expect(bob.cells.ai).toEqual({ text: "Oui", tone: "success" });
+    await post("users", { action: "ai-off", row: "bob" });
+    expect(db.users.find((u) => u.id === "bob")!.aiAccess).toBe(false);
+  });
+
+  it("save-ai saves the settings; an empty key keeps the saved one", async () => {
+    const values = { enabled: true, name: "Kiki", access: "all", provider: "openrouter", model: "anthropic/claude-opus-5.5", key: "sk-or-1", effort: "medium", fallbackProvider: "", fallbackModel: "", ollamaUrl: "", allowDelete: true, allowAdmin: false, instructions: "" };
+    const r = await post("ai-agent", { action: "save-ai", values });
+    expect(r.status).toBe(200);
+    expect(db.ai).toMatchObject({ name: "Kiki", access: "all", provider: "openrouter", allowAdmin: false });
+    expect(db.ai!.models.openrouter).toBe("anthropic/claude-opus-5.5");
+    expect(db.ai!.keys.openrouter).toBe("sk-or-1");
+    expect(JSON.stringify(r.json)).not.toContain("sk-or-1");
+
+    await post("ai-agent", { action: "save-ai", values: { ...values, key: "" } });
+    expect(db.ai!.keys.openrouter).toBe("sk-or-1");
+
+    const bad = await post("ai-agent", { action: "save-ai", values: { ...values, access: "friends" } }, "en");
+    expect(bad.status).toBe(400);
+    expect(bad.json.message).toBe("Unknown access mode.");
   });
 
   it("applies Kanby's own rules: no self-deletion, unknown rows give 404", async () => {

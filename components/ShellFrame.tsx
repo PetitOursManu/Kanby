@@ -12,12 +12,13 @@ import { NotificationsBell } from "@/components/NotificationsBell";
 import { useLogout } from "@/components/LogoutButton";
 import { ToastProvider } from "@/components/Toast";
 import { ConfirmProvider } from "@/components/Confirm";
+import { AgentWidget } from "@/components/ai/AgentWidget";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/client";
 
 export type NavKey = "boards" | "profile" | "admin" | "help";
 
-type ShellUser = { displayName: string; avatarUrl: string | null; isAdmin: boolean };
+type ShellUser = { id: string; displayName: string; avatarUrl: string | null; isAdmin: boolean };
 type RecentBoard = { id: string; name: string; type: "PERSONAL" | "TEAM" };
 
 function SidebarContent({
@@ -120,6 +121,7 @@ function SidebarContent({
 
 export function ShellFrame({
   user,
+  agent,
   recent,
   active,
   wide,
@@ -128,6 +130,8 @@ export function ShellFrame({
   children,
 }: {
   user: ShellUser;
+  /** The AI agent, when this user may use it. */
+  agent?: { name: string } | null;
   recent: RecentBoard[];
   active?: NavKey;
   wide?: boolean;
@@ -206,6 +210,7 @@ export function ShellFrame({
           {children}
         </main>
       </div>
+      {agent && <AgentWidget name={agent.name} userId={user.id} />}
     </div>
     </ConfirmProvider>
     </ToastProvider>

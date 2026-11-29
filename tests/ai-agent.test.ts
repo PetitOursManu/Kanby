@@ -320,6 +320,28 @@ describe("chat", () => {
     expect(routes.calls).toEqual([]);
   });
 
+  it("calendar and importance: transfers yesterday's leftovers, creates an urgent card", async () => {
+    db.ai = ready();
+    routes.answers["POST /api/boards/d1/transfer"] = { board: { id: "d2", name: "Roadmap — Mardi" }, moved: ["c1", "c2"] };
+    routes.answers["POST /api/cards"] = { card: { id: "c3", title: "Appeler Léa" } };
+    script.turns["claude-opus-5-5"] = [
+      {
+        calls: [
+          { id: "t1", name: "transfer_board_tasks", args: { boardId: "d1", date: "2026-12-01" } },
+          { id: "t2", name: "create_card", args: { columnId: "k1", title: "Appeler Léa", priority: 4 } },
+        ],
+      },
+      { text: "C'est fait." },
+    ];
+    const r = await ask("reporte les tâches d'hier à aujourd'hui et ajoute un appel urgent à Léa");
+    expect(script.seen[0].tools).toEqual(expect.arrayContaining(["list_calendar", "open_calendar_board", "transfer_card", "move_calendar_board", "date_history"]));
+    expect(routes.calls.map((c) => [c.method, c.path, c.body])).toEqual([
+      ["POST", "/api/boards/d1/transfer", { date: "2026-12-01" }],
+      ["POST", "/api/cards", { columnId: "k1", title: "Appeler Léa", priority: 4 }],
+    ]);
+    expect(r.actions).toEqual(["2 tâches transférées vers « Roadmap — Mardi »", "Carte « Appeler Léa » créée"]);
+  });
+
   it("open_page only accepts Kanby's own pages", async () => {
     db.ai = ready();
     script.turns["claude-opus-5-5"] = [

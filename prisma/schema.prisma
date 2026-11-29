@@ -28,6 +28,12 @@ enum BoardRole {
   MEMBER
 }
 
+/// Period covered by a board that belongs to another board's calendar.
+enum BoardPeriod {
+  DAY
+  WEEK
+}
+
 /// Semantic kind of a column. DONE drives the confetti celebration.
 enum ColumnKind {
   TODO
@@ -52,6 +58,12 @@ model User {
   locale           String?
   /// May use the AI agent when its access mode is "selected" (admin page).
   aiAccess         Boolean    @default(false)
+  /// Restrictions set by an administrator (Kosmy Board users, kosmy.board-users.v1).
+  /// They only apply to regular users (USER), never to administrators.
+  /// Most boards the user may own; null = no limit, 0 = cannot create boards.
+  maxBoards        Int?
+  /// May use API tokens (mobile API, widget). Off: tokens are refused and none can be created.
+  canUseApi        Boolean    @default(true)
   createdAt        DateTime   @default(now())
 
   ownedBoards      Board[]        @relation("BoardOwner")
@@ -61,6 +73,7 @@ model User {
   apiTokens        ApiToken[]
   notifications    Notification[]
   triggeredNotifs  Notification[] @relation("NotificationActor")
+  dateChanges      DateChange[]
 
   @@index([globalRole])
 }
@@ -142,14 +155,27 @@ model Board {
   type      BoardType
   owner     User      @relation("BoardOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   ownerId   String
+  /// Calendar: a board can hold one board per day and per week ("Elisa30 —
+  /// Lundi 24 novembre 2026"). Those child boards point to their parent,
+  /// share its owner, type and members, and are deleted with it.
+  parent    Board?    @relation("BoardCalendar", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId  String?
+  children  Board[]   @relation("BoardCalendar")
+  /// DAY or WEEK for a calendar board, null for a regular board.
+  period    BoardPeriod?
+  /// The day (DAY) or the Monday of the week (WEEK) the board covers.
+  periodStart DateTime? @db.Date
   columns   Column[]
   labels    Label[]
   members   BoardMember[]
   cards     Card[]
   notifications Notification[]
+  /// Date history of the board's calendar (only on the main board).
+  dateChanges DateChange[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
+  @@unique([parentId, period, periodStart])
   @@index([ownerId])
   @@index([type])
 }
@@ -192,6 +218,9 @@ model Card {
   description String?
   /// Optional due date — used by the widget summary.
   dueDate     DateTime?
+  /// Importance: 0 = none, 1 = low, 2 = medium, 3 = high, 4 = urgent
+  /// (shown as a small colored square).
+  priority    Int        @default(0)
   /// Sort index within the column.
   order       Int
   assignee    User?      @relation("CardAssignee", fields: [assigneeId], references: [id])
@@ -200,6 +229,7 @@ model Card {
   checklist   ChecklistItem[]
   comments    Comment[]
   notifications Notification[]
+  dateChanges DateChange[]
   /// Set when the card is moved into a DONE column.
   completedAt DateTime?
   createdAt   DateTime   @default(now())
@@ -280,4 +310,44 @@ model Notification {
   @@index([userId, read])
   @@index([userId, createdAt])
   @@index([boardId])
+}
+
+enum DateChangeKind {
+  CARD_MOVED
+  BOARD_MOVED
+  DUE_DATE
+}
+
+/// One change of date, kept for the history of a calendar:
+///  - CARD_MOVED: a task transferred to another day (or week) of the calendar,
+///  - BOARD_MOVED: a day / week board moved to another day / week,
+///  - DUE_DATE: the due date of a task changed.
+/// Kept when the task or board is deleted (title is a snapshot); deleted with
+/// the main board.
+model DateChange {
+  id          String         @id @default(cuid())
+  /// Main board of the calendar (the board itself for a regular board).
+  rootBoard   Board          @relation(fields: [rootBoardId], references: [id], onDelete: Cascade)
+  rootBoardId String
+  kind        DateChangeKind
+  /// DAY or WEEK for transfers and board moves, null for due dates.
+  period      BoardPeriod?
+  card        Card?          @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  cardId      String?
+  /// Boards the change went from / to (ids only: they may be deleted later).
+  fromBoardId String?
+  toBoardId   String?
+  /// Task title or board name at the time of the change.
+  title       String
+  /// Day before / after (null = no date: the main board, or no due date).
+  fromDate    DateTime?      @db.Date
+  toDate      DateTime?      @db.Date
+  actor       User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorId     String?
+  createdAt   DateTime       @default(now())
+
+  @@index([rootBoardId, createdAt])
+  @@index([cardId, createdAt])
+  @@index([fromBoardId])
+  @@index([toBoardId])
 }

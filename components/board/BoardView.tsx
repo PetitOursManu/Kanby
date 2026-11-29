@@ -1,11 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Eye, LogOut, MoreHorizontal, Pencil, Search, Tag, Trash2, User, UserPlus, Users, X } from "lucide-react";
+import { CalendarClock, CalendarDays, ChevronLeft, Forward, ChevronRight, Eye, Loader2, LogOut, MoreHorizontal, Pencil, Search, Tag, Trash2, User, UserPlus, Users, X } from "lucide-react";
 import { Kanban } from "@/components/board/Kanban";
 import { CardModal } from "@/components/board/CardModal";
 import { LabelsDialog, MembersDialog, NameDialog } from "@/components/board/BoardDialogs";
+import { MoveDateDialog, usePeriodLabel } from "@/components/board/MoveDateDialog";
+import { TransferDialog } from "@/components/board/TransferDialog";
+import { DateHistoryDialog } from "@/components/board/DateHistory";
 import { ConfettiOnDoneDrop } from "@/components/ConfettiOnDoneDrop";
 import { Avatar } from "@/components/Avatar";
 import { Menu, MenuItem, MenuSeparator } from "@/components/Menu";
@@ -14,22 +18,37 @@ import { useToast } from "@/components/Toast";
 import { ApiError, api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
 import { KANBY_REFRESH_EVENT } from "@/lib/ai/events";
 import { cn } from "@/lib/utils";
+import { priorityOf } from "@/lib/constants";
 import { useI18n } from "@/lib/i18n/client";
+import { addDays, dayKey, formatDate, formatWeekRange, isoWeek, parseDay } from "@/lib/calendar";
 import type { BoardData, CardRow, ColumnRow, CurrentUser, MemberRow } from "@/types/api";
 import type { Label } from "@prisma/client";
+
+/** Set when the board is the board of a day / week in another board's calendar. */
+export type CalendarInfo = { parentId: string; parentName: string; period: "DAY" | "WEEK"; date: string };
+
+/** An earlier day (or week) of the calendar that still has unfinished tasks. */
+export type Leftover = { boardId: string; date: string; count: number };
 
 export function BoardView({
   board,
   currentUser,
   isOwner,
   canEdit,
+  calendar = null,
+  calendarCount = 0,
+  leftover = null,
 }: {
   board: BoardData;
   currentUser: CurrentUser;
   isOwner: boolean;
   canEdit: boolean;
+  calendar?: CalendarInfo | null;
+  /** Number of day / week boards in this board's calendar. */
+  calendarCount?: number;
+  leftover?: Leftover | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const toast = useToast();
   const confirm = useConfirm();
   const router = useRouter();
@@ -40,13 +59,61 @@ export function BoardView({
   const [columns, setColumns] = useState<ColumnRow[]>(board.columns);
   const [labels, setLabels] = useState<Label[]>(board.labels);
   const [members, setMembers] = useState<MemberRow[]>(board.members);
-  const [openCardId, setOpenCardId] = useState<string | null>(searchParams.get("card"));
+  // Opened from ?card= right after hydration (the dialog only exists in the browser).
+  const [openCardId, setOpenCardId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [mine, setMine] = useState(false);
-  const [dialog, setDialog] = useState<null | "members" | "labels" | "rename" | "column">(null);
+  const [dialog, setDialog] = useState<null | "members" | "labels" | "rename" | "column" | "date" | "transfer" | "history">(null);
+  const periodLabel = usePeriodLabel();
+  // Tasks can be sent to another day once the board is part of a calendar.
+  const transfer = calendar
+    ? { period: calendar.period, date: calendar.date }
+    : calendarCount > 0
+      ? { period: "DAY" as const, date: null }
+      : null;
+  const leftoverKey = leftover ? `kanby.leftover.${board.id}.${leftover.boardId}.${leftover.count}` : null;
+  const [leftoverHidden, setLeftoverHidden] = useState(true);
+  const [takingLeftover, setTakingLeftover] = useState(false);
+  useEffect(() => {
+    let hidden = false;
+    try {
+      hidden = !!leftoverKey && sessionStorage.getItem(leftoverKey) === "1";
+    } catch {
+      /* storage unavailable */
+    }
+    setLeftoverHidden(hidden);
+  }, [leftoverKey]);
   const filterRef = useRef<HTMLInputElement>(null);
 
   const isTeam = type === "TEAM";
+  const calendarHref = calendar
+    ? `/boards/${calendar.parentId}/calendar?view=${calendar.period === "WEEK" ? "week" : "month"}&date=${calendar.date}`
+    : `/boards/${board.id}/calendar`;
+  const [stepping, setStepping] = useState<-1 | 1 | null>(null);
+  const calendarDate = calendar ? parseDay(calendar.date) : null;
+  const dateLabel = !calendar || !calendarDate
+    ? ""
+    : calendar.period === "WEEK"
+      ? `${t("calendar.weekShort", { week: isoWeek(calendarDate).week })} · ${formatWeekRange(calendarDate, locale)}`
+      : formatDate(calendarDate, locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
+  /** Go to the previous / next day (or week), creating its board if needed. */
+  async function step(dir: -1 | 1) {
+    if (!calendar || stepping) return;
+    setStepping(dir);
+    try {
+      const date = dayKey(addDays(parseDay(calendar.date)!, dir * (calendar.period === "WEEK" ? 7 : 1)));
+      const { board: target } = await apiPost<{ board: { id: string } }>(`/api/boards/${calendar.parentId}/calendar`, {
+        period: calendar.period,
+        date,
+      });
+      router.push(`/boards/${target.id}`);
+      router.refresh();
+    } catch (e) {
+      toast.error(e);
+      setStepping(null);
+    }
+  }
 
   // Keep ?card= in the URL so a card can be shared / opened from a notification.
   const openCard = useCallback((id: string | null) => {
@@ -103,12 +170,69 @@ export function BoardView({
           !q ||
           card.title.toLowerCase().includes(q) ||
           card.labels.some(({ label }) => label.name.toLowerCase().includes(q)) ||
+          (card.priority > 0 && t(`priority.${priorityOf(card.priority)!.key}`).toLowerCase().includes(q)) ||
           (card.assignee?.displayName.toLowerCase().includes(q) ?? false);
         const matchMine = !mine || card.assigneeId === currentUser.id;
         if (matchText && matchMine) ids.add(card.id);
       }
     return ids;
-  }, [columns, query, mine, currentUser.id]);
+  }, [columns, query, mine, currentUser.id, t]);
+
+  // ---------- Transfers to another day ----------
+  const removeCards = useCallback((ids: string[]) => {
+    const gone = new Set(ids);
+    setColumns((cols) => cols.map((c) => ({ ...c, cards: c.cards.filter((x) => !gone.has(x.id)) })));
+  }, []);
+
+  /** Reload columns and labels after tasks arrived from another board. */
+  async function reloadBoard() {
+    const { board: fresh } = await api<{ board: BoardData }>(`/api/boards/${board.id}`);
+    setColumns(fresh.columns);
+    setLabels(fresh.labels);
+  }
+
+  async function transferMany(date: string, cardIds?: string[]) {
+    try {
+      const { moved } = await apiPost<{ moved: string[] }>(`/api/boards/${board.id}/transfer`, { date, cardIds });
+      removeCards(moved);
+      toast.success(t("transfer.done", { count: moved.length, date: periodLabel(transfer?.period ?? "DAY", date) }));
+      router.refresh();
+      return true;
+    } catch (e) {
+      toast.error(e);
+      return false;
+    }
+  }
+
+  async function takeLeftover() {
+    if (!leftover || !calendar || takingLeftover) return;
+    setTakingLeftover(true);
+    try {
+      const { moved } = await apiPost<{ moved: string[] }>(`/api/boards/${leftover.boardId}/transfer`, { date: calendar.date });
+      await reloadBoard();
+      toast.success(t("transfer.done", { count: moved.length, date: periodLabel(calendar.period, calendar.date) }));
+      setLeftoverHidden(true);
+      router.refresh();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setTakingLeftover(false);
+    }
+  }
+
+  function hideLeftover() {
+    setLeftoverHidden(true);
+    try {
+      if (leftoverKey) sessionStorage.setItem(leftoverKey, "1");
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  const unfinished = useMemo(
+    () => columns.filter((c) => c.kind !== "DONE").flatMap((c) => c.cards.filter((x) => !x.completedAt).map((x) => ({ id: x.id, title: x.title }))),
+    [columns],
+  );
 
   // ---------- Board-level actions ----------
   async function rename(next: string) {
@@ -158,11 +282,16 @@ export function BoardView({
   }
 
   async function deleteBoard() {
-    const ok = await confirm({ title: t("board.deleteBoardConfirm", { name }), message: t("board.deleteBoardHint"), danger: true, confirm: t("board.deleteBoard") });
+    const ok = await confirm({
+      title: t("board.deleteBoardConfirm", { name }),
+      message: calendarCount > 0 ? t("calendar.deleteParentHint") : t("board.deleteBoardHint"),
+      danger: true,
+      confirm: t("board.deleteBoard"),
+    });
     if (!ok) return;
     try {
       await apiDelete(`/api/boards/${board.id}`);
-      router.replace("/boards");
+      router.replace(calendar ? calendarHref : "/boards");
       router.refresh();
     } catch (e) {
       toast.error(e);
@@ -294,6 +423,60 @@ export function BoardView({
           </span>
         )}
 
+        {calendar ? (
+          <div className="flex items-center gap-1">
+            <Link href={calendarHref} className="icon-btn border border-line" title={t("calendar.backToCalendar")} aria-label={t("calendar.backToCalendar")}>
+              <CalendarDays size={15} />
+            </Link>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => step(-1)}
+                disabled={stepping !== null}
+                className="icon-btn border border-line"
+                aria-label={calendar.period === "WEEK" ? t("calendar.prevWeek") : t("calendar.prevDay")}
+                title={calendar.period === "WEEK" ? t("calendar.prevWeek") : t("calendar.prevDay")}
+              >
+                {stepping === -1 ? <Loader2 size={15} className="animate-spin" /> : <ChevronLeft size={16} />}
+              </button>
+            )}
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={() => setDialog("date")}
+                className="btn-secondary btn-sm"
+                title={t("calendar.changeDate")}
+              >
+                <span className="first-letter:uppercase">{dateLabel}</span>
+                <Pencil size={12} className="text-faint" />
+              </button>
+            ) : (
+              <span className="px-1 text-[13px] font-medium text-fg first-letter:uppercase">{dateLabel}</span>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => step(1)}
+                disabled={stepping !== null}
+                className="icon-btn border border-line"
+                aria-label={calendar.period === "WEEK" ? t("calendar.nextWeek") : t("calendar.nextDay")}
+                title={calendar.period === "WEEK" ? t("calendar.nextWeek") : t("calendar.nextDay")}
+              >
+                {stepping === 1 ? <Loader2 size={15} className="animate-spin" /> : <ChevronRight size={16} />}
+              </button>
+            )}
+          </div>
+        ) : (
+          <Link
+            href={calendarHref}
+            className="btn-secondary btn-sm"
+            title={calendarCount > 0 ? t("calendar.daysCount", { count: calendarCount }) : t("calendar.openHint")}
+          >
+            <CalendarDays size={14} /> <span className="hidden sm:inline">{t("calendar.open")}</span>
+            {calendarCount > 0 && <span className="rounded-full bg-accent-soft px-1.5 text-[11px] font-semibold tabular-nums text-accent-fg">{calendarCount}</span>}
+          </Link>
+        )}
+
         <label className="relative flex h-8 min-w-0 flex-1 items-center sm:ml-2 sm:w-60 sm:flex-none">
           <Search size={14} className="pointer-events-none absolute left-2.5 text-faint" />
           <input
@@ -371,12 +554,21 @@ export function BoardView({
                     </MenuItem>
                     <MenuSeparator />
                   </div>
+                  {canEdit && transfer && (
+                    <MenuItem icon={<Forward size={15} />} onClick={() => { close(); setDialog("transfer"); }}>
+                      {t("transfer.unfinished")}
+                    </MenuItem>
+                  )}
+                  <MenuItem icon={<CalendarClock size={15} />} onClick={() => { close(); setDialog("history"); }}>
+                    {t("history.open")}
+                  </MenuItem>
+                  <MenuSeparator />
                   {isOwner && (
                     <MenuItem icon={<Pencil size={15} />} onClick={() => { close(); setDialog("rename"); }}>
                       {t("board.renameBoard")}
                     </MenuItem>
                   )}
-                  {isOwner && (
+                  {isOwner && !calendar && (
                     <MenuItem icon={isTeam ? <User size={15} /> : <Users size={15} />} onClick={() => { close(); toggleType(); }}>
                       {isTeam ? t("board.makePersonal") : t("board.makeTeam")}
                     </MenuItem>
@@ -409,6 +601,21 @@ export function BoardView({
         </div>
       </div>
 
+      {leftover && calendar && canEdit && !leftoverHidden && (
+        <div className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-accent/30 bg-accent-soft/60 px-3 py-2 text-[13px] text-fg md:mx-6" role="status">
+          <Forward size={15} className="shrink-0 text-accent-fg" />
+          <span className="min-w-0 flex-1">
+            {t("transfer.leftover", { count: leftover.count, date: periodLabel(calendar.period, leftover.date) })}
+          </span>
+          <button type="button" onClick={takeLeftover} disabled={takingLeftover} className="btn-primary btn-sm">
+            {takingLeftover && <Loader2 size={14} className="animate-spin" />} {t("transfer.takeHere")}
+          </button>
+          <button type="button" onClick={hideLeftover} className="btn-ghost btn-sm">
+            {t("transfer.dismiss")}
+          </button>
+        </div>
+      )}
+
       {visible && (
         <p className="px-4 pb-2 text-xs text-muted md:px-6" role="status">
           {t("board.filterResult", { count: visible.size })} · {t("board.dragDisabledWhileFiltering")}
@@ -430,6 +637,13 @@ export function BoardView({
       {openCardId && (
         <CardModal
           key={openCardId}
+          boardId={board.id}
+          transfer={transfer}
+          onTransferred={(cardId) => {
+            removeCards([cardId]);
+            openCard(null);
+            router.refresh();
+          }}
           cardId={openCardId}
           columns={columns}
           labels={labels}
@@ -481,6 +695,31 @@ export function BoardView({
           setColumns((cols) => cols.map((c) => ({ ...c, cards: c.cards.map((x) => ({ ...x, labels: x.labels.filter((l) => l.label.id !== id) })) })));
         }}
       />
+      {transfer && (
+        <TransferDialog
+          open={dialog === "transfer"}
+          onClose={() => setDialog(null)}
+          title={t("transfer.unfinishedTitle")}
+          period={transfer.period}
+          current={transfer.date}
+          cards={unfinished}
+          onSubmit={transferMany}
+        />
+      )}
+      <DateHistoryDialog open={dialog === "history"} onClose={() => setDialog(null)} boardId={board.id} />
+      {calendar && (
+        <MoveDateDialog
+          open={dialog === "date"}
+          onClose={() => setDialog(null)}
+          boardId={board.id}
+          period={calendar.period}
+          date={calendar.date}
+          onMoved={(moved) => {
+            setName(moved.name);
+            router.refresh();
+          }}
+        />
+      )}
       <NameDialog
         open={dialog === "rename"}
         onClose={() => setDialog(null)}

@@ -19,8 +19,11 @@ import { getAiSettings, saveAiSettings } from "@/lib/ai/settings";
 import { testConnection } from "@/lib/ai/agent";
 import { AiError } from "@/lib/ai/providers";
 
-/** One per server process: a token is accepted only once. */
-const jti = new JtiCache();
+/**
+ * One per server process: a token is accepted only once. Shared with the
+ * users of kosmy.board-users.v1 (`users-deps.ts`), which use the same tokens.
+ */
+export const jti = new JtiCache();
 
 export const boardAdminDeps: BoardAdminDeps = {
   getSettings: getKosmySettings,

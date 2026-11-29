@@ -63,6 +63,8 @@ const id = (what: string) => ({ type: "string", description: `Identifier of the 
 const COLOR_KEYS = LABEL_COLORS.map((c) => c.key);
 const color = { type: "string", enum: COLOR_KEYS, description: "Color name." };
 const dueDate = { type: ["string", "null"], description: "Due date YYYY-MM-DD, or null to clear it." };
+const priority = { type: "integer", minimum: 0, maximum: 4, description: "Importance: 0 none, 1 low, 2 medium, 3 high, 4 urgent." };
+const date = { type: "string", description: "A day, YYYY-MM-DD." };
 
 /* ---------- Value helpers ---------- */
 
@@ -101,6 +103,7 @@ type ApiCard = {
   title: string;
   description?: string | null;
   dueDate: string | null;
+  priority?: number;
   completedAt: string | null;
   assignee: { id: string; displayName: string } | null;
   labels: { label: { id: string; name: string } }[];
@@ -112,6 +115,7 @@ const cardSummary = (c: ApiCard) => ({
   id: c.id,
   title: c.title,
   due: day(c.dueDate),
+  priority: c.priority || undefined,
   done: Boolean(c.completedAt),
   assignee: c.assignee ? { id: c.assignee.id, name: c.assignee.displayName } : null,
   labels: c.labels.map((l) => l.label.name),
@@ -164,7 +168,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "get_board",
     description:
-      "Read a board: its columns (in order) with their cards, its labels and its members. Use it to find column, card, label and member identifiers.",
+      "Read a board: its columns (in order) with their cards, its labels and its members. Use it to find column, card, label and member identifiers. A board can also hold a calendar of day / week boards (see list_calendar).",
     parameters: obj({ boardId: id("board") }, ["boardId"]),
     async run(a, { call, user }) {
       const { board: b } = await call<{ board: any }>("GET", `/api/boards/${encodeURIComponent(str(a, "boardId"))}`);
@@ -184,6 +188,7 @@ const TOOLS: ToolDef[] = [
         type: b.type,
         owner: { id: b.owner.id, name: b.owner.displayName },
         yourRole: isOwner ? "OWNER" : isMember ? "MEMBER" : "ADMIN_READ_ONLY",
+        ...(b.parentId ? { calendarOf: b.parentId, period: b.period, periodStart: day(b.periodStart) } : {}),
         columns,
         labels: b.labels.map((l: any) => ({ id: l.id, name: l.name, color: colorKey(l.color) })),
         members: b.members.map((m: any) => ({ userId: m.userId, name: m.user.displayName, email: m.user.email, role: m.role })),
@@ -203,6 +208,7 @@ const TOOLS: ToolDef[] = [
         title: c.title,
         description: c.description,
         due: day(c.dueDate),
+        priority: c.priority ?? 0,
         done: Boolean(c.completedAt),
         column: c.column ? { id: c.column.id, name: c.column.name, kind: c.column.kind } : null,
         assignee: c.assignee ? { id: c.assignee.id, name: c.assignee.displayName } : null,
@@ -373,6 +379,7 @@ const TOOLS: ToolDef[] = [
         title: { type: "string" },
         description: { type: "string" },
         dueDate,
+        priority,
         assigneeId: { type: "string", description: "User id of a board member." },
         labelIds: { type: "array", items: { type: "string" }, description: "Ids of labels of the same board." },
         checklist: { type: "array", items: { type: "string" }, description: "Checklist items to add." },
@@ -380,7 +387,9 @@ const TOOLS: ToolDef[] = [
       ["columnId", "title"],
     ),
     async run(a, { call, t, turn }) {
-      const { card: c } = await call<{ card: any }>("POST", "/api/cards", { body: { columnId: str(a, "columnId"), title: str(a, "title") } });
+      const { card: c } = await call<{ card: any }>("POST", "/api/cards", {
+        body: { columnId: str(a, "columnId"), title: str(a, "title"), ...(optInt(a, "priority") !== undefined ? { priority: optInt(a, "priority") } : {}) },
+      });
       turn.actions.push(t("ai.act.cardCreated", { title: c.title }));
       const problems: string[] = [];
       const attempt = async (what: string, fn: () => Promise<unknown>) => {
@@ -402,13 +411,14 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "update_card",
-    description: "Change a card's title, description or due date. Only give the fields that change.",
-    parameters: obj({ cardId: id("card"), title: { type: "string" }, description: { type: ["string", "null"] }, dueDate }, ["cardId"]),
+    description: "Change a card's title, description, due date or importance. Only give the fields that change.",
+    parameters: obj({ cardId: id("card"), title: { type: "string" }, description: { type: ["string", "null"] }, dueDate, priority }, ["cardId"]),
     async run(a, { call, t, turn }) {
       const body: Args = {};
       if (optStr(a, "title")) body.title = optStr(a, "title");
       if (a.description !== undefined) body.description = a.description;
       if (a.dueDate !== undefined) body.dueDate = a.dueDate;
+      if (optInt(a, "priority") !== undefined) body.priority = optInt(a, "priority");
       if (!Object.keys(body).length) throw new ToolInputError("Nothing to change.");
       const { card: c } = await call<{ card: ApiCard }>("PATCH", `/api/cards/${encodeURIComponent(str(a, "cardId"))}`, { body });
       turn.actions.push(t("ai.act.cardUpdated", { title: c.title }));
@@ -518,6 +528,87 @@ const TOOLS: ToolDef[] = [
         key: "ai.done.labelDeleted",
         vars: { name: l.name },
       });
+    },
+  },
+
+  /* ----- Calendar (one board per day / per week inside a board) ----- */
+  {
+    name: "list_calendar",
+    description:
+      "List the day and week boards of a board's calendar between two dates (default: the weeks of the current month). Give the main board's id. Each has its own columns and cards: read one with get_board.",
+    parameters: obj({ boardId: id("main board"), from: date, to: date }, ["boardId"]),
+    async run(a, { call }) {
+      const r = await call<{ boards: any[] }>("GET", `/api/boards/${encodeURIComponent(str(a, "boardId"))}/calendar`, {
+        query: { from: optStr(a, "from"), to: optStr(a, "to") },
+      });
+      return json(r.boards.map((b) => ({ id: b.id, name: b.name, period: b.period, start: day(b.periodStart), cards: b._count?.cards })));
+    },
+  },
+  {
+    name: "open_calendar_board",
+    description:
+      'Get the board of a day (period "DAY") or of a week (period "WEEK", any day of that week) in a board\'s calendar, creating it if it does not exist yet (same columns, labels and members as the main board). Returns its id and columns.',
+    parameters: obj({ boardId: id("main board"), period: { type: "string", enum: ["DAY", "WEEK"] }, date }, ["boardId", "period", "date"]),
+    async run(a, { call, t, turn }) {
+      const r = await call<{ board: any; created: boolean }>("POST", `/api/boards/${encodeURIComponent(str(a, "boardId"))}/calendar`, {
+        body: { period: a.period === "WEEK" ? "WEEK" : "DAY", date: str(a, "date") },
+      });
+      if (r.created) turn.actions.push(t("ai.act.calendarBoardCreated", { name: r.board.name }));
+      const columns = Array.isArray(r.board.columns) ? r.board.columns.map((c: any) => ({ id: c.id, name: c.name, kind: c.kind })) : undefined;
+      return json({ id: r.board.id, name: r.board.name, created: r.created, ...(columns ? { columns } : {}) });
+    },
+  },
+  {
+    name: "transfer_card",
+    description: "Move a task of a day (or week) board to the board of another day (or week) of the same calendar, creating that board if needed.",
+    parameters: obj({ cardId: id("card"), date }, ["cardId", "date"]),
+    async run(a, { call, t, turn }) {
+      const r = await call<{ card: any; board: { id: string; name: string } }>("POST", `/api/cards/${encodeURIComponent(str(a, "cardId"))}/transfer`, {
+        body: { date: str(a, "date") },
+      });
+      turn.actions.push(t("ai.act.cardTransferred", { title: r.card.title, board: r.board.name }));
+      return json({ cardId: r.card.id, board: r.board });
+    },
+  },
+  {
+    name: "transfer_board_tasks",
+    description:
+      "Move tasks of a day (or week) board to the board of another day (or week) of the same calendar. Without cardIds: every unfinished task (not in a DONE column), e.g. yesterday's leftovers to today.",
+    parameters: obj({ boardId: id("day or week board"), date, cardIds: { type: "array", items: { type: "string" } } }, ["boardId", "date"]),
+    async run(a, { call, t, turn }) {
+      const cardIds = strList(a, "cardIds");
+      const r = await call<{ board: { id: string; name: string }; moved: string[] }>("POST", `/api/boards/${encodeURIComponent(str(a, "boardId"))}/transfer`, {
+        body: { date: str(a, "date"), ...(cardIds.length ? { cardIds } : {}) },
+      });
+      if (r.moved.length) turn.actions.push(t("ai.act.tasksTransferred", { count: r.moved.length, board: r.board.name }));
+      return json({ board: r.board, moved: r.moved.length });
+    },
+  },
+  {
+    name: "move_calendar_board",
+    description:
+      "Move a day (or week) board of a calendar, with its tasks, to another day (or week). If that day already has a board, the move is refused unless swap is true (the two boards trade places).",
+    parameters: obj({ boardId: id("day or week board"), date, swap: { type: "boolean" } }, ["boardId", "date"]),
+    async run(a, { call, t, turn }) {
+      const r = await call<{ board: any; swapped: boolean }>("POST", `/api/boards/${encodeURIComponent(str(a, "boardId"))}/reschedule`, {
+        body: { date: str(a, "date"), swap: a.swap === true },
+      });
+      turn.actions.push(t("ai.act.calendarBoardMoved", { name: r.board.name }));
+      return json({ id: r.board.id, name: r.board.name, start: day(r.board.periodStart), swapped: r.swapped });
+    },
+  },
+  {
+    name: "date_history",
+    description:
+      "History of date changes of a calendar (tasks transferred, day boards moved, due dates changed), newest first. On a main board: the whole calendar; with cardId: that task only.",
+    parameters: obj({ boardId: id("board"), cardId: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } }, ["boardId"]),
+    async run(a, { call }) {
+      const r = await call<{ items: any[] }>("GET", `/api/boards/${encodeURIComponent(str(a, "boardId"))}/history`, {
+        query: { cardId: optStr(a, "cardId"), limit: optInt(a, "limit") !== undefined ? String(optInt(a, "limit")) : undefined },
+      });
+      return json(
+        r.items.map((i) => ({ kind: i.kind, period: i.period, title: i.title, cardId: i.cardId, from: day(i.fromDate), to: day(i.toDate), by: i.actor?.displayName, at: i.createdAt })),
+      );
     },
   },
 

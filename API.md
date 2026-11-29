@@ -140,6 +140,10 @@ Login via API token (mobile / external clients). Does NOT set a cookie.
 
 **Response 401**: `{ "error": "Identifiants invalides" }`
 
+**Response 403**: `{ "error": "L'accès à l'API est désactivé pour votre compte" }` — an administrator
+turned API access off for this user (restriction set from Kosmy Board; never for administrators).
+Existing tokens of such a user are refused too (401).
+
 ```bash
 curl -X POST https://kanby.example.com/api/auth/token \
   -H "Content-Type: application/json" \
@@ -243,6 +247,8 @@ Generate a new API token.
 { "raw": "kbt_a1b2c3d4...", "token": { "id": "ck...", "label": "My mobile app", "prefix": "kbt_a1b2", "createdAt": "2026-06-27T..." } }
 ```
 
+**Response 403**: `{ "error": "L'accès à l'API est désactivé pour votre compte" }` (see `POST /api/auth/token`).
+
 ### DELETE /api/me/tokens/{id}
 
 Revoke an API token by ID.
@@ -271,6 +277,9 @@ in their language. Works signed out (login page).
 ### GET /api/boards
 
 List boards owned by the user and boards where the user is a member.
+Day / week boards of a calendar are not listed here (see
+[Board Calendar](#board-calendar)); every board carries `parentId`, `period`
+and `periodStart` (null for a regular board).
 
 **Auth**: token or session
 
@@ -308,6 +317,9 @@ Create a board. Creates 3 default columns (À faire / En cours / Terminé).
   }
 }
 ```
+
+**Response 403**: `{ "error": "Nombre maximal de tableaux atteint pour votre compte" }` — the user already owns
+as many boards as an administrator allowed (restriction set from Kosmy Board; never for administrators).
 
 ### GET /api/boards/{id}
 
@@ -357,6 +369,8 @@ Get a full board with columns, cards, labels, and members.
 Update board name or type. Promoting to TEAM creates an owner membership.
 Turning a TEAM board back into PERSONAL removes every other member and clears
 their assignments on the board. An empty name returns 400.
+A type change also applies to the board's calendar. The type of a day / week
+board cannot be changed on its own (400).
 
 **Auth**: token or session (must be board owner or admin)
 
@@ -368,11 +382,139 @@ their assignments on the board. An empty name returns 400.
 
 ### DELETE /api/boards/{id}
 
-Delete a board and all its data (cascade).
+Delete a board and all its data (cascade), including the day / week boards of
+its calendar.
 
 **Auth**: token or session (must be board owner or admin)
 
 **Response 200**: `{ "ok": true }`
+
+---
+
+## Board Calendar
+
+A board can hold **one board per day and one per week** (e.g. the board
+"Elisa30" gets "Elisa30 — Mardi 24 novembre 2026" and
+"Elisa30 — Semaine 48 · 23 → 29 nov. 2026"). Those day / week boards:
+
+- are named automatically, in the language of the user who creates them;
+- start with a copy of the board's columns and labels (no cards);
+- have the board's owner, type and members. Members are managed for the
+  whole calendar: inviting / removing someone on the board or on any of its
+  day / week boards applies to all of them;
+- are deleted with the board, and don't count toward the `maxBoards` limit.
+
+Weeks start on Monday and are numbered following ISO 8601. Dates are calendar
+days `YYYY-MM-DD` (no time zone).
+
+### GET /api/boards/{id}/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD
+
+Day / week boards whose period starts between `from` and `to` (inclusive, at
+most ~400 days). Defaults to the weeks of the current month.
+
+**Auth**: token or session (board member, or admin read-only)
+
+**Response 200**:
+```json
+{
+  "boards": [
+    { "id": "ck...", "name": "Elisa30 — Mardi 24 novembre 2026", "period": "DAY", "date": "2026-11-24", "cardsCount": 4, "doneCount": 1 },
+    { "id": "ck...", "name": "Elisa30 — Semaine 48 · 23 → 29 nov. 2026", "period": "WEEK", "date": "2026-11-23", "cardsCount": 0, "doneCount": 0 }
+  ]
+}
+```
+
+For a `WEEK`, `date` is the Monday of the week.
+
+### POST /api/boards/{id}/calendar
+
+Open the board of a day or a week, creating it if it does not exist yet. Any
+date of the week can be given for `WEEK`.
+
+**Auth**: token or session (board member)
+
+```json
+{ "period": "DAY", "date": "2026-11-24" }
+```
+
+**Response 201** (created) or **200** (already existed):
+`{ "board": { "id": "ck...", "name": "...", "parentId": "ck...", "period": "DAY", "periodStart": "2026-11-24T00:00:00.000Z", ... }, "created": true }`
+
+Errors: 400 for an invalid period / date, or when `{id}` is itself a day /
+week board.
+
+### POST /api/boards/{id}/reschedule
+
+Move a day / week board (`{id}`) to another day / week. For a week board, any
+day of the target week can be given. The date at the end of its automatic name
+follows ("Elisa30 — Mardi 24 novembre 2026" → "Elisa30 — Jeudi 3 décembre
+2026"); a name changed by hand is kept. Cards, columns and members don't change.
+
+**Auth**: token or session (board member)
+
+```json
+{ "date": "2026-12-03", "swap": false }
+```
+
+**Response 200**: `{ "board": { ... }, "swapped": null }`
+
+When the target day already has a board: **409**
+`{ "error": "Ce jour a déjà un Kanban", "conflict": { "id": "ck...", "name": "..." } }`.
+Send `"swap": true` to exchange the two boards; `swapped` is then the other
+board, now on the original day.
+
+Errors: 400 for an invalid date, or when `{id}` is not a day / week board.
+
+### POST /api/boards/{id}/transfer
+
+Transfer tasks of this board to another day (or week, for a week board) of
+the same calendar — e.g. yesterday's unfinished tasks to today. The target
+board is created if needed. Tasks keep their description, checklist,
+comments and assignee; they land at the end of the column with the same name
+(else the same kind, else the first column); their labels are matched by
+name and created when missing. From the main board, tasks go to a day board.
+
+**Auth**: token or session (board member)
+
+```json
+{ "date": "2026-11-25", "cardIds": ["ck..."] }
+```
+
+Without `cardIds`: every unfinished task (not in a "Done" column).
+
+**Response 200**: `{ "board": { "id": "ck...", "name": "Elisa30 — Mercredi 25 novembre 2026" }, "moved": ["ck...", "ck..."] }`
+
+### POST /api/cards/{id}/transfer
+
+Same, for one task: `{ "date": "2026-11-25" }`.
+
+**Response 200**: `{ "card": { ... }, "board": { "id": "ck...", "name": "..." } }` — 400 when the task is already on that day.
+
+### GET /api/boards/{id}/history[?cardId=…&limit=…]
+
+Date history, newest first (at most 200): tasks transferred (`CARD_MOVED`),
+day / week boards moved (`BOARD_MOVED`), due dates changed (`DUE_DATE`). On a
+main board: its whole calendar; on a day / week board: the changes involving
+it; with `cardId`: the changes of that task.
+
+**Auth**: token or session (board member, or admin read-only)
+
+**Response 200**:
+```json
+{
+  "items": [
+    {
+      "id": "ck...", "kind": "CARD_MOVED", "period": "DAY", "title": "Plonge",
+      "cardId": "ck...", "fromBoardId": "ck...", "toBoardId": "ck...",
+      "from": "2026-11-24", "to": "2026-11-25",
+      "actor": { "id": "ck...", "displayName": "Manu", "avatarUrl": null },
+      "createdAt": "2026-11-25T08:30:00.000Z"
+    }
+  ]
+}
+```
+
+`from` / `to` are `null` for the main board (no date) or for no due date.
 
 ---
 
@@ -396,7 +538,7 @@ List board members.
 ### POST /api/boards/{id}/members
 
 Invite a member by userId or email. Only TEAM boards can be shared (400 on a
-personal board). Unknown or deactivated users return 404. The invited user
+personal board). The member gets access to the board's whole calendar. Unknown or deactivated users return 404. The invited user
 gets a notification.
 
 **Auth**: token or session (must be board owner)
@@ -413,7 +555,7 @@ Or: `{ "userId": "ck..." }`
 
 Remove a member. The owner can remove anyone except themself; any member can
 remove **themself** (leave the board). The member's assignments on the board
-are cleared.
+are cleared. This applies to the board's whole calendar.
 
 **Auth**: token or session (board owner, or the member themself)
 
@@ -512,10 +654,16 @@ Update card fields and/or move to a different column.
   "title": "Updated title",
   "description": "New description",
   "dueDate": "2026-07-01T12:00:00.000Z",
+  "priority": 3,
   "columnId": "ck_target_column",
   "order": 2
 }
 ```
+
+`priority` is the task's importance, shown as a small colored square:
+`0` none, `1` low, `2` medium, `3` high, `4` urgent (`null` = 0; anything
+else returns 400). It can also be given when creating a card
+(`POST /api/cards`).
 
 `columnId` must belong to the same board (400 otherwise). `order` is the
 **target index** in the column; the other cards of both columns are re-indexed

@@ -64,7 +64,7 @@ const LANGUAGE: Record<Locale, string> = { fr: "French", en: "English" };
 export function stablePrompt(opts: { name: string; user: Pick<User, "displayName" | "globalRole">; locale: Locale; s: AiSettingsData; adminTools: boolean }): string {
   const { name, user, locale, s, adminTools } = opts;
   const parts = [
-    `You are ${name}, the assistant built into Kanby, a self-hosted Kanban task manager: boards hold columns, columns hold cards; cards have a description, a due date, an assignee, labels, a checklist and comments. Personal boards are private; team boards are shared with their members. You work for ${user.displayName} (${user.globalRole === "ADMIN" ? "administrator" : "user"}), in a small chat window at the bottom right of the screen.`,
+    `You are ${name}, the assistant built into Kanby, a self-hosted Kanban task manager: boards hold columns, columns hold cards; cards have a description, a due date, an importance (0 none to 4 urgent), an assignee, labels, a checklist and comments. Personal boards are private; team boards are shared with their members. A board can also hold a calendar: one Kanban per day and per week inside it (list_calendar, open_calendar_board); tasks move from one day to another with transfer_card or transfer_board_tasks. You work for ${user.displayName} (${user.globalRole === "ADMIN" ? "administrator" : "user"}), in a small chat window at the bottom right of the screen.`,
     `Language: reply in ${LANGUAGE[locale]}, unless the user writes in another language (then use theirs). Write what you create (titles, descriptions, checklists) in the user's language.`,
     "Style: short replies in plain sentences; bullet lists or bold only when they help; no headings, no tables.",
     [

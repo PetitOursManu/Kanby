@@ -4,7 +4,9 @@ import { requireBoardMember } from "@/lib/auth-guard";
 import { notifyBoardMembers } from "@/lib/notify";
 import { CARD_LIST_INCLUDE } from "@/lib/board-queries";
 import { moveCard, compactCards } from "@/lib/ordering";
-import { LIMITS, badRequest, index, notFound, parseDate, readJson, text } from "@/lib/validation";
+import { recordDateChanges } from "@/lib/date-history";
+import { calendarRootId } from "@/lib/calendar-boards";
+import { LIMITS, badRequest, index, notFound, parseDate, parsePriority, readJson, text } from "@/lib/validation";
 
 export const runtime = "nodejs";
 
@@ -49,12 +51,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     title: string;
     description: string | null;
     dueDate: string | null;
+    priority: number | null;
     order: number;
     columnId: string;
   }>(req);
   if (!body) return badRequest("Requête invalide");
 
-  const data: { title?: string; description?: string | null; dueDate?: Date | null } = {};
+  const data: { title?: string; description?: string | null; dueDate?: Date | null; priority?: number } = {};
   const title = text(body.title, LIMITS.cardTitle);
   if (title.error) return badRequest(title.error === "too_long" ? "Titre trop long" : "Titre requis");
   if (title.value) data.title = title.value;
@@ -71,6 +74,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     if (d.error) return badRequest("Date invalide");
     data.dueDate = d.value ?? null;
   }
+
+  const priority = parsePriority(body.priority);
+  if (priority.error) return badRequest("Importance invalide (0 à 4)");
+  if (priority.value !== undefined) data.priority = priority.value;
 
   // Validate a move before writing anything.
   let move: { columnId: string; index: number } | null = null;
@@ -90,10 +97,28 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const card = await prisma.card.findUniqueOrThrow({ where: { id: params.id }, include: CARD_LIST_INCLUDE });
 
   // Only notify when something actually changed.
+  // Keep track of due date changes in the date history.
+  if (data.dueDate !== undefined && before && data.dueDate?.getTime() !== before.dueDate?.getTime()) {
+    await recordDateChanges([
+      {
+        rootBoardId: calendarRootId(ctx.board),
+        kind: "DUE_DATE",
+        cardId: params.id,
+        fromBoardId: ctx.board.id,
+        toBoardId: ctx.board.id,
+        title: card.title,
+        fromDate: before.dueDate,
+        toDate: data.dueDate,
+        actorId: ctx.user.id,
+      },
+    ]);
+  }
+
   const contentChanged =
     (data.title !== undefined && data.title !== before?.title) ||
     (data.description !== undefined && data.description !== before?.description) ||
-    (data.dueDate !== undefined && data.dueDate?.getTime() !== before?.dueDate?.getTime());
+    (data.dueDate !== undefined && data.dueDate?.getTime() !== before?.dueDate?.getTime()) ||
+    (data.priority !== undefined && data.priority !== before?.priority);
   if (moved || contentChanged) {
     await notifyBoardMembers({
       req,

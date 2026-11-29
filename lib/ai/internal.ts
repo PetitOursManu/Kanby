@@ -9,6 +9,11 @@ import { NextRequest } from "next/server";
 import * as boards from "@/app/api/boards/route";
 import * as board from "@/app/api/boards/[id]/route";
 import * as members from "@/app/api/boards/[id]/members/route";
+import * as calendar from "@/app/api/boards/[id]/calendar/route";
+import * as history from "@/app/api/boards/[id]/history/route";
+import * as reschedule from "@/app/api/boards/[id]/reschedule/route";
+import * as boardTransfer from "@/app/api/boards/[id]/transfer/route";
+import * as cardTransfer from "@/app/api/cards/[id]/transfer/route";
 import * as columns from "@/app/api/columns/route";
 import * as column from "@/app/api/columns/[id]/route";
 import * as cards from "@/app/api/cards/route";
@@ -39,6 +44,11 @@ const ROUTES: [string, Module][] = [
   ["/api/boards", boards],
   ["/api/boards/:id", board],
   ["/api/boards/:id/members", members],
+  ["/api/boards/:id/calendar", calendar],
+  ["/api/boards/:id/history", history],
+  ["/api/boards/:id/reschedule", reschedule],
+  ["/api/boards/:id/transfer", boardTransfer],
+  ["/api/cards/:id/transfer", cardTransfer],
   ["/api/columns", columns],
   ["/api/columns/:id", column],
   ["/api/cards", cards],

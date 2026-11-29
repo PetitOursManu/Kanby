@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlignLeft, CalendarDays, Check, CheckSquare, Columns3, MessageSquare, Plus, Tag, Trash2, UserRound, X } from "lucide-react";
+import { AlignLeft, CalendarClock, Flag, CalendarDays, Check, CheckSquare, Columns3, Forward, MessageSquare, Plus, Tag, Trash2, UserRound, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { Avatar } from "@/components/Avatar";
 import { LabelChip } from "@/components/board/LabelChip";
 import { useConfirm } from "@/components/Confirm";
 import { useToast } from "@/components/Toast";
-import { LABEL_COLORS } from "@/lib/constants";
+import { LABEL_COLORS, PRIORITIES } from "@/lib/constants";
 import { ApiError, api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
 import { KANBY_REFRESH_EVENT } from "@/lib/ai/events";
 import { cn } from "@/lib/utils";
@@ -15,6 +15,9 @@ import { useI18n } from "@/lib/i18n/client";
 import { dueState, formatDateTime, toDateInput, timeAgo } from "@/lib/format";
 import type { CardDetail, CardRow, ColumnRow, CurrentUser } from "@/types/api";
 import type { Label } from "@prisma/client";
+import { TransferDialog } from "@/components/board/TransferDialog";
+import { DateHistoryList } from "@/components/board/DateHistory";
+import { usePeriodLabel } from "@/components/board/MoveDateDialog";
 
 type Person = { id: string; displayName: string; avatarUrl: string | null };
 
@@ -30,6 +33,9 @@ function toRow(d: CardDetail): CardRow {
 }
 
 export function CardModal({
+  boardId,
+  transfer = null,
+  onTransferred,
   cardId,
   columns,
   labels,
@@ -43,6 +49,10 @@ export function CardModal({
   onDeleted,
   onLabelCreated,
 }: {
+  boardId: string;
+  /** Set when the task can be transferred to another day / week of a calendar. */
+  transfer?: { period: "DAY" | "WEEK"; date: string | null } | null;
+  onTransferred?: (cardId: string, columnId: string) => void;
   cardId: string;
   columns: Pick<ColumnRow, "id" | "name" | "kind">[];
   labels: Label[];
@@ -69,6 +79,9 @@ export function CardModal({
   const [comment, setComment] = useState("");
   const [labelDraft, setLabelDraft] = useState<{ name: string; color: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [historyCount, setHistoryCount] = useState(0);
+  const periodLabel = usePeriodLabel();
   const titleRef = useRef<HTMLTextAreaElement>(null);
   // Latest card, so async callbacks never write back a stale copy.
   const cardRef = useRef<CardDetail | null>(null);
@@ -140,11 +153,18 @@ export function CardModal({
     }
   }
 
-  async function patch(body: { title?: string; description?: string | null; dueDate?: string | null }) {
+  async function patch(body: { title?: string; description?: string | null; dueDate?: string | null; priority?: number }) {
     if (!card) return;
     await run(`patch:${Object.keys(body).join(",")}`, async () => {
       const { card: row } = await apiPatch<{ card: CardRow }>(`/api/cards/${card.id}`, body);
-      update((c) => ({ ...c, title: row.title, description: row.description, dueDate: row.dueDate, updatedAt: row.updatedAt }));
+      update((c) => ({
+        ...c,
+        title: row.title,
+        description: row.description,
+        dueDate: row.dueDate,
+        priority: row.priority,
+        updatedAt: row.updatedAt,
+      }));
     });
   }
 
@@ -491,6 +511,36 @@ export function CardModal({
               </select>
             </Field>
 
+            <Field icon={<Flag size={14} />} label={t("priority.label")}>
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t("priority.label")}>
+                {[{ value: 0, key: "none", color: null as string | null }, ...PRIORITIES].map((p) => {
+                  const on = card.priority === p.value;
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      disabled={!canEdit || busy === "patch:priority"}
+                      onClick={() => !on && patch({ priority: p.value })}
+                      title={t(`priority.${p.key}`)}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:cursor-default",
+                        on ? "border-accent bg-accent-soft text-accent-fg" : "border-line text-muted hover:bg-hover hover:text-fg",
+                      )}
+                    >
+                      {p.color ? (
+                        <span className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: p.color }} />
+                      ) : (
+                        <span className="h-2.5 w-2.5 rounded-[3px] border border-dashed border-line-strong" />
+                      )}
+                      {t(`priority.${p.key}`)}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+
             {people.length > 0 && (
               <Field icon={<UserRound size={14} />} label={t("card.assignedTo")}>
                 <div className="flex items-center gap-2">
@@ -621,6 +671,25 @@ export function CardModal({
               )}
             </div>
 
+            {/* Date history of the task (transfers, due date changes). */}
+            <div className={historyCount ? "border-t border-line pt-4" : "hidden"}>
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted">
+                <CalendarClock size={14} /> {t("history.title")}
+              </p>
+              <DateHistoryList boardId={boardId} cardId={card.id} hideTitle onLoaded={setHistoryCount} reloadKey={card.dueDate} />
+            </div>
+
+            {canEdit && transfer && (
+              <button
+                type="button"
+                onClick={() => setTransferOpen(true)}
+                className="btn-secondary btn-sm w-full"
+                title={transfer.period === "WEEK" ? t("transfer.cardWeek") : t("transfer.card")}
+              >
+                <Forward size={14} /> {transfer.period === "WEEK" ? t("transfer.cardWeekShort") : t("transfer.cardShort")}
+              </button>
+            )}
+
             {canEdit && (
               <button type="button" onClick={removeCard} disabled={busy === "delete"} className="btn-danger btn-sm w-full">
                 <Trash2 size={14} /> {t("card.deleteCard")}
@@ -628,6 +697,26 @@ export function CardModal({
             )}
           </aside>
         </div>
+      )}
+      {card && transfer && (
+        <TransferDialog
+          open={transferOpen}
+          onClose={() => setTransferOpen(false)}
+          title={t("transfer.cardTitle")}
+          period={transfer.period}
+          current={transfer.date}
+          onSubmit={async (date) => {
+            try {
+              await apiPost(`/api/cards/${card.id}/transfer`, { date });
+              toast.success(t("transfer.done", { count: 1, date: periodLabel(transfer.period, date) }));
+              onTransferred?.(card.id, card.columnId);
+              return true;
+            } catch (e) {
+              toast.error(e);
+              return false;
+            }
+          }}
+        />
       )}
     </Modal>
   );

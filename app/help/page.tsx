@@ -119,6 +119,21 @@ export default async function HelpPage() {
             <li>
               <strong>{t("help.checklist")}</strong> {t("help.checklistBody")}
             </li>
+            <li>
+              <strong>{t("help.priority")}</strong> {t("help.priorityBody")}
+            </li>
+          </ul>
+        </Section>
+
+        <Section icon="calendar" title={t("help.calendar")}>
+          <ul className="list-disc space-y-2 pl-5">
+            <li>{t("help.calendarOpen")}</li>
+            <li>{t("help.calendarCreate")}</li>
+            <li>{t("help.calendarShared")}</li>
+            <li>{t("help.calendarNav")}</li>
+            <li>{t("help.calendarMove")}</li>
+            <li>{t("help.calendarTransfer")}</li>
+            <li>{t("help.calendarHistory")}</li>
           </ul>
         </Section>
 

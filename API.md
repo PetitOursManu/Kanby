@@ -272,6 +272,28 @@ in their language. Works signed out (login page).
 
 ---
 
+## MCP server
+
+Kanby is also a remote **MCP server** (Model Context Protocol, Streamable HTTP, stateless,
+JSON answers). See the README, section « Connecter Claude (MCP) ».
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/mcp` | JSON-RPC (`initialize`, `tools/list`, `tools/call`, `ping`). `Authorization: Bearer <OAuth access token or kbm_… personal token>`. 401 + `WWW-Authenticate: Bearer resource_metadata="…"` without a valid token; 403 when the account's MCP access is off. 120 requests/minute per connection. |
+| `GET /.well-known/oauth-protected-resource[/api/mcp]` | RFC 9728 metadata. |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata. |
+| `POST /api/oauth/register` | RFC 7591 dynamic client registration (public clients, https or loopback redirect URIs). |
+| `GET /oauth/authorize` | Sign-in + consent page (PKCE S256 required). |
+| `POST /api/oauth/token` | `authorization_code` and `refresh_token` (rotating) grants. |
+| `POST /api/oauth/revoke` | RFC 7009 revocation. |
+| `GET /api/me/mcp` | `{ enabled, url, connections[] }` for the signed-in user. |
+| `POST /api/me/mcp` | `{ label }` → `{ raw: "kbm_…", connection }` (raw token shown once; web session only). |
+| `DELETE /api/me/mcp/{id}` | Revoke a connection. |
+
+Administrators switch MCP per account with `PATCH /api/admin/users` `{ userId, mcpAccess }` (off by default).
+
+---
+
 ## Boards
 
 ### GET /api/boards

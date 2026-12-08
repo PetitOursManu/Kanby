@@ -6,6 +6,9 @@
  * can never do something the user could not do themselves.
  */
 import { NextRequest } from "next/server";
+import type { User } from "@prisma/client";
+import { signSession } from "@/lib/auth/jwt";
+import { SESSION_COOKIE } from "@/lib/constants";
 import * as boards from "@/app/api/boards/route";
 import * as board from "@/app/api/boards/[id]/route";
 import * as members from "@/app/api/boards/[id]/members/route";
@@ -108,18 +111,40 @@ export type CallRoute = <T = any>(
 
 /** A `callRoute` bound to the person's request. Errors throw `RouteError` with the API's (French) message. */
 export function routeCaller(origin: NextRequest): CallRoute {
+  const headers = new Headers();
+  for (const h of FORWARDED) {
+    const v = origin.headers.get(h);
+    if (v) headers.set(h, v);
+  }
+  return callerWith(origin.nextUrl.origin, headers);
+}
+
+/** Lifetime of the in-process session minted by `routeCallerAs`. */
+const INTERNAL_SESSION_SECONDS = 300;
+
+/**
+ * A `callRoute` acting as `user`, for callers that are not the user's browser
+ * (the MCP server): the routes see a short-lived session of that user, minted
+ * here and never sent outside the process, so their checks are exactly the
+ * ones of the interface.
+ */
+export function routeCallerAs(user: Pick<User, "id" | "globalRole" | "locale">, origin: { url: string; ip?: string | null }): CallRoute {
+  const headers = new Headers();
+  headers.set("cookie", `${SESSION_COOKIE}=${signSession({ sub: user.id, role: user.globalRole }, INTERNAL_SESSION_SECONDS)}`);
+  headers.set("accept-language", user.locale === "en" ? "en" : "fr");
+  if (origin.ip) headers.set("x-forwarded-for", origin.ip);
+  return callerWith(new URL(origin.url).origin, headers);
+}
+
+function callerWith(originUrl: string, baseHeaders: Headers): CallRoute {
   return async (method, path, opts = {}) => {
     const found = match(path);
     const handler = found?.mod[method] as Handler | undefined;
     if (!found || typeof handler !== "function") throw new RouteError(404, `Route inconnue : ${method} ${path}`);
 
-    const url = new URL(path, origin.nextUrl.origin);
+    const url = new URL(path, originUrl);
     for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined && v !== "") url.searchParams.set(k, v);
-    const headers = new Headers();
-    for (const h of FORWARDED) {
-      const v = origin.headers.get(h);
-      if (v) headers.set(h, v);
-    }
+    const headers = new Headers(baseHeaders);
     if (opts.body !== undefined) headers.set("content-type", "application/json");
 
     const req = new NextRequest(url, {

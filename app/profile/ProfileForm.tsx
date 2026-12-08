@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/client";
 import { translateApiError } from "@/lib/i18n";
 import { timeAgo } from "@/lib/format";
+import { McpCard } from "./McpCard";
 
 type Props = {
   user: {
@@ -55,6 +56,7 @@ export function ProfileForm({ user, mustChangeBanner, kosmy }: Props) {
           <PasswordCard mustChange={false} />
           {(kosmy.enabled || kosmy.linked) && <KosmyBoardCard state={kosmy} />}
           <TokensCard />
+          <McpCard />
         </>
       )}
     </div>

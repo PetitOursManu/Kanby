@@ -9,6 +9,7 @@ import {
   KanbanSquare,
   KeyRound,
   ListChecks,
+  Plug,
   MoreHorizontal,
   Power,
   Search,
@@ -41,6 +42,7 @@ type AdminUser = {
   globalRole: "USER" | "ADMIN";
   active: boolean;
   aiAccess: boolean;
+  mcpAccess: boolean;
   createdAt: Date | string;
   _count: { ownedBoards: number };
 };
@@ -193,7 +195,7 @@ function UsersTable({
     return s ? users.filter((u) => u.displayName.toLowerCase().includes(s) || u.email.toLowerCase().includes(s)) : users;
   }, [users, q]);
 
-  async function update(u: AdminUser, body: { active?: boolean; globalRole?: "USER" | "ADMIN"; aiAccess?: boolean }) {
+  async function update(u: AdminUser, body: { active?: boolean; globalRole?: "USER" | "ADMIN"; aiAccess?: boolean; mcpAccess?: boolean }) {
     try {
       await apiPatch("/api/admin/users", { userId: u.id, ...body });
       onChange({ id: u.id, ...body });
@@ -223,6 +225,7 @@ function UsersTable({
       {aiAccessMode !== "selected" && (
         <p className="text-xs text-muted">{t(aiAccessMode === "all" ? "ai.admin.usersHintAll" : "ai.admin.usersHintNone")}</p>
       )}
+      <p className="text-xs text-muted">{t("mcp.admin.hint")}</p>
       <label className="relative block max-w-xs">
         <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
         <input value={q} onChange={(e) => setQ(e.target.value)} className="input pl-9" placeholder={t("admin.searchUsers")} aria-label={t("admin.searchUsers")} />
@@ -257,6 +260,15 @@ function UsersTable({
                     <Sparkles size={12} /> {t("ai.admin.userBadge")}
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => update(u, { mcpAccess: !u.mcpAccess })}
+                  aria-pressed={u.mcpAccess}
+                  title={u.mcpAccess ? t("mcp.admin.userHasAccess") : t("mcp.admin.userNoAccess")}
+                  className={cn("badge transition-colors", u.mcpAccess ? "bg-accent-soft text-accent-fg" : "bg-sunken text-faint hover:text-muted")}
+                >
+                  <Plug size={12} /> {t("mcp.admin.userBadge")}
+                </button>
                 <span className={cn("badge hidden sm:inline-flex", u.globalRole === "ADMIN" ? "bg-accent-soft text-accent-fg" : "bg-sunken text-muted")}>
                   {u.globalRole === "ADMIN" ? t("admin.adminRole") : t("admin.userRole")}
                 </span>
@@ -291,6 +303,15 @@ function UsersTable({
                         }}
                       >
                         {u.aiAccess ? t("ai.admin.revokeAccess") : t("ai.admin.grantAccess")}
+                      </MenuItem>
+                      <MenuItem
+                        icon={<Plug size={15} />}
+                        onClick={() => {
+                          close();
+                          update(u, { mcpAccess: !u.mcpAccess });
+                        }}
+                      >
+                        {u.mcpAccess ? t("mcp.admin.revokeAccess") : t("mcp.admin.grantAccess")}
                       </MenuItem>
                       <MenuItem icon={<KeyRound size={15} />} onClick={() => { close(); setResetFor(u); }}>
                         {t("admin.resetPassword")}

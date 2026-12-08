@@ -97,7 +97,7 @@ describe("admin in Kosmy Board (live server)", () => {
     expect(r.headers.get("access-control-allow-origin")).toBeNull();
     expect(r.json.protocol).toBe("kosmy.board-admin.v1");
     expect(r.json.user.name).toBe("Board Admin");
-    expect(r.json.sections.map((s: { id: string }) => s.id)).toEqual(["overview", "users", "boards", "kosmy-board"]);
+    expect(r.json.sections.map((s: { id: string }) => s.id)).toEqual(["overview", "users", "boards", "ai-agent", "kosmy-board"]);
   });
 
   it("refuses an ID-token-like JWT (typ JWT), even signed by the Board", async () => {

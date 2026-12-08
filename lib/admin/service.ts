@@ -23,6 +23,7 @@ export const ADMIN_USER_SELECT = {
   globalRole: true,
   active: true,
   aiAccess: true,
+  mcpAccess: true,
   createdAt: true,
   _count: { select: { ownedBoards: true, apiTokens: true } },
 } as const;
@@ -86,7 +87,7 @@ export async function createUserAsAdmin(input: CreateUserInput): Promise<AdminRe
   return { ok: true, value: user };
 }
 
-export type UpdateUserInput = { userId?: unknown; active?: unknown; globalRole?: unknown; password?: unknown; aiAccess?: unknown };
+export type UpdateUserInput = { userId?: unknown; active?: unknown; globalRole?: unknown; password?: unknown; aiAccess?: unknown; mcpAccess?: unknown };
 
 /**
  * Update an account:
@@ -94,6 +95,8 @@ export type UpdateUserInput = { userId?: unknown; active?: unknown; globalRole?:
  *  - globalRole: "USER" | "ADMIN" (you can't demote yourself)
  *  - password: set a temporary password; the user must change it at next login
  *  - aiAccess: may use the AI agent (when its access is "selected users")
+ *  - mcpAccess: may connect MCP clients (off by default). Switching it off
+ *    blocks the account's open MCP connections at once (checked per request).
  */
 export async function updateUserAsAdmin(actorId: string, input: UpdateUserInput): Promise<AdminResult<AdminUserRow>> {
   if (typeof input.userId !== "string") return fail(400, "userId requis");
@@ -102,7 +105,7 @@ export async function updateUserAsAdmin(actorId: string, input: UpdateUserInput)
   if (!target) return fail(404, "Utilisateur introuvable");
   const self = target.id === actorId;
 
-  const data: { active?: boolean; globalRole?: "USER" | "ADMIN"; passwordHash?: string; mustChangePwd?: boolean; aiAccess?: boolean } = {};
+  const data: { active?: boolean; globalRole?: "USER" | "ADMIN"; passwordHash?: string; mustChangePwd?: boolean; aiAccess?: boolean; mcpAccess?: boolean } = {};
   if (input.active !== undefined) {
     if (typeof input.active !== "boolean") return fail(400, "active invalide");
     if (self && !input.active) return fail(400, "Vous ne pouvez pas vous désactiver");
@@ -123,6 +126,10 @@ export async function updateUserAsAdmin(actorId: string, input: UpdateUserInput)
   if (input.aiAccess !== undefined) {
     if (typeof input.aiAccess !== "boolean") return fail(400, "aiAccess invalide");
     data.aiAccess = input.aiAccess;
+  }
+  if (input.mcpAccess !== undefined) {
+    if (typeof input.mcpAccess !== "boolean") return fail(400, "mcpAccess invalide");
+    data.mcpAccess = input.mcpAccess;
   }
   if (Object.keys(data).length === 0) return fail(400, "Rien à modifier");
 

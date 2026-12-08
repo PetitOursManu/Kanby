@@ -48,9 +48,13 @@ export function rateLimit(
   max: number,
   windowSeconds: number,
 ): RateLimitResult {
+  return rateLimitKey(`${namespace}:${clientIp(req)}`, max, windowSeconds);
+}
+
+/** Same fixed window, keyed by any string (e.g. a connection id instead of an IP). */
+export function rateLimitKey(key: string, max: number, windowSeconds: number): RateLimitResult {
   const now = Date.now();
   sweep(now);
-  const key = `${namespace}:${clientIp(req)}`;
   const resetAt = now + windowSeconds * 1000;
 
   const b = buckets.get(key);

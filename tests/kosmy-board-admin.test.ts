@@ -317,9 +317,9 @@ describe("sections", () => {
     expect(table.rows).toHaveLength(4);
     const me = table.rows.find((x: any) => x.id === "admin");
     expect(me.cells.name).toBe("Ada (vous)");
-    expect(me.actions).toEqual(["ai-on", "reset-password"]); // never demote, disable or delete yourself
+    expect(me.actions).toEqual(["ai-on", "mcp-on", "reset-password"]); // never demote, disable or delete yourself
     const bob = table.rows.find((x: any) => x.id === "bob");
-    expect(bob.actions).toEqual(["make-admin", "ai-on", "reset-password", "deactivate", "delete"]);
+    expect(bob.actions).toEqual(["make-admin", "ai-on", "mcp-on", "reset-password", "deactivate", "delete"]);
     expect(bob.cells.role).toEqual({ text: "Utilisateur", tone: "muted" });
     expect(table.rowActions.find((a: any) => a.id === "delete")).toMatchObject({ danger: true, confirm: expect.any(String) });
     expect(table.actions[0].id).toBe("create-user");
@@ -400,6 +400,19 @@ describe("actions", () => {
     expect(bob.cells.ai).toEqual({ text: "Oui", tone: "success" });
     await post("users", { action: "ai-off", row: "bob" });
     expect(db.users.find((u) => u.id === "bob")!.aiAccess).toBe(false);
+  });
+
+  it("mcp-on / mcp-off switch the account's MCP access (off by default)", async () => {
+    const before = (await call(`${ADMIN_PATH}/users`)).json.blocks.find((b: any) => b.type === "table").rows.find((x: any) => x.id === "bob");
+    expect(before.cells.mcp).toEqual({ text: "Non", tone: "muted" });
+    const r = await post("users", { action: "mcp-on", row: "bob" });
+    expect(r.status).toBe(200);
+    expect(db.users.find((u) => u.id === "bob")!.mcpAccess).toBe(true);
+    const bob = r.json.section.blocks.find((b: any) => b.type === "table").rows.find((x: any) => x.id === "bob");
+    expect(bob.actions).toContain("mcp-off");
+    expect(bob.cells.mcp).toEqual({ text: "Oui", tone: "success" });
+    await post("users", { action: "mcp-off", row: "bob" });
+    expect(db.users.find((u) => u.id === "bob")!.mcpAccess).toBe(false);
   });
 
   it("save-ai saves the settings; an empty key keeps the saved one", async () => {

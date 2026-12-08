@@ -64,6 +64,9 @@ model User {
   maxBoards        Int?
   /// May use API tokens (mobile API, widget). Off: tokens are refused and none can be created.
   canUseApi        Boolean    @default(true)
+  /// May connect an MCP client (Claude, …) to their account. Off by default;
+  /// switched per account by an administrator. Checked on every MCP request.
+  mcpAccess        Boolean    @default(false)
   createdAt        DateTime   @default(now())
 
   ownedBoards      Board[]        @relation("BoardOwner")
@@ -74,6 +77,8 @@ model User {
   notifications    Notification[]
   triggeredNotifs  Notification[] @relation("NotificationActor")
   dateChanges      DateChange[]
+  mcpConnections   McpConnection[]
+  mcpAuthCodes     McpAuthCode[]
 
   @@index([globalRole])
 }
@@ -146,6 +151,63 @@ model ApiToken {
   createdAt  DateTime  @default(now())
 
   @@index([tokenHash])
+  @@index([userId])
+}
+
+/// MCP client registered by OAuth dynamic client registration (RFC 7591),
+/// e.g. claude.ai. Public clients only (PKCE, no secret).
+model McpClient {
+  /// The OAuth client_id.
+  id           String          @id
+  name         String
+  redirectUris String[]
+  createdAt    DateTime        @default(now())
+  connections  McpConnection[]
+  authCodes    McpAuthCode[]
+}
+
+/// One-time OAuth authorization code (5 minutes). Only its SHA-256 hash is stored.
+model McpAuthCode {
+  codeHash      String    @id
+  client        McpClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId      String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        String
+  redirectUri   String
+  /// PKCE S256 challenge.
+  codeChallenge String
+  resource      String?
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+/// A connection of an MCP client to one user's account: an OAuth grant
+/// (access + refresh tokens) or a personal MCP token. Tokens are stored as
+/// SHA-256 hashes only. Revoked by the user from their profile.
+model McpConnection {
+  id               String     @id @default(cuid())
+  user             User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId           String
+  /// "oauth" or "token" (personal token).
+  kind             String
+  /// Client name (OAuth) or the name given to the token.
+  label            String
+  client           McpClient? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId         String?
+  /// First characters of the personal token, shown in the profile.
+  prefix           String?
+  accessTokenHash  String     @unique
+  /// null = no expiry (personal token).
+  accessExpiresAt  DateTime?
+  refreshTokenHash String?    @unique
+  refreshExpiresAt DateTime?
+  lastUsedAt       DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime   @default(now())
+
   @@index([userId])
 }
 

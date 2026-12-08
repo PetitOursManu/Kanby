@@ -23,7 +23,7 @@
 - [Installer avec Docker Compose](#installer-avec-docker-compose)
 - [Mise à jour](#mise-à-jour) · [Sauvegarde](#sauvegarde)
 - [Variables d'environnement](#variables-denvironnement)
-- [Agent IA](#agent-ia) · [Administration](#administration) · [Kosmy Board](#se-connecter-avec-kosmy-board-optionnel) · [Admin dans Kosmy Board](#admin-dans-kosmy-board) · [Utilisateurs gérés par Kosmy Board](#utilisateurs-gérés-par-kosmy-board)
+- [Agent IA](#agent-ia) · [Connecter Claude (MCP)](#connecter-claude-mcp) · [Administration](#administration) · [Kosmy Board](#se-connecter-avec-kosmy-board-optionnel) · [Admin dans Kosmy Board](#admin-dans-kosmy-board) · [Utilisateurs gérés par Kosmy Board](#utilisateurs-gérés-par-kosmy-board)
 - [API mobile & intégrations](#api-mobile--intégrations) · [Widget Dashy](#widget-dashy-optionnel)
 - [Tests](#tests) · [Développement](#développement-sans-docker) · [Stack](#stack-technique)
 
@@ -310,6 +310,54 @@ et l'écran se met à jour tout seul.
 La conversation reste dans l'onglet du navigateur (fermer l'onglet l'efface) ; les
 messages et le contenu lu par l'agent sont envoyés au fournisseur choisi.
 
+## Connecter Claude (MCP)
+
+Kanby est aussi un **serveur MCP** (Model Context Protocol) : chacun peut brancher
+**son propre compte** Kanby dans Claude (claude.ai, Claude Desktop, Claude Code) ou un
+autre client MCP, et lui demander de lire, créer, modifier, déplacer et supprimer
+tableaux, colonnes, cartes, étiquettes, checklists et commentaires (et le calendrier).
+
+**Activer** : désactivé par défaut pour chaque compte. Un administrateur l'active compte
+par compte avec le badge **MCP** de l'onglet **Utilisateurs** (ou les actions « Activer /
+Couper l'accès MCP » de l'admin dans Kosmy Board). **Le couper bloque aussitôt** les
+connexions déjà établies de ce compte : la vérification a lieu côté serveur à chaque
+requête et à chaque renouvellement de jeton. Un compte désactivé, ou dont l'accès à
+l'API est retiré (`canUseApi`), n'y a plus accès non plus. Les administrateurs ne sont
+pas exemptés : ils activent leur propre accès.
+
+**Se connecter** — dans **Profil → Connecter Claude (MCP)** :
+- adresse du serveur : `{APP_URL}/api/mcp` (transport HTTP « Streamable HTTP ») ;
+- **claude.ai / Claude Desktop** : Paramètres → Connecteurs → *Ajouter un connecteur
+  personnalisé*, collez l'adresse ; Kanby demande de se connecter puis d'**autoriser**
+  le client (OAuth 2.1 avec PKCE, enregistrement automatique du client) ;
+- **Claude Code** : `claude mcp add --transport http kanby {APP_URL}/api/mcp` puis `/mcp`
+  pour s'authentifier dans le navigateur, ou un **jeton personnel** `kbm_…` généré dans
+  le profil : `--header "Authorization: Bearer kbm_…"` ;
+- la liste des **connexions actives**, chacune révocable d'un clic (effet immédiat).
+
+**Garde-fous** :
+- chaque connexion agit au nom d'**une seule personne, avec exactement ses droits** : les
+  outils passent par les mêmes routes que l'interface (comme l'agent IA), donc jamais
+  d'accès aux tableaux des autres ; pas d'outils d'administration ;
+- **suppression en deux appels** : `prepare_deletion` ne supprime rien et décrit
+  précisément ce qui partira (y compris le contenu entraîné, ex. les cartes d'une colonne)
+  avec un code à usage unique valable 5 minutes, lié à la personne, à la connexion et à
+  l'élément ; `confirm_deletion` avec ce code supprime, après une nouvelle vérification
+  des droits — et refuse si l'élément a changé entre-temps. L'outil est marqué
+  `destructiveHint` : les clients qui le gèrent demandent votre accord. Attention : c'est
+  le client (Claude) qui fait les deux appels ; il lui est demandé d'attendre votre
+  « oui », mais rien ne l'y force techniquement ;
+- jetons aléatoires (256 bits) stockés **hashés** (SHA-256), jamais en clair ni dans les
+  journaux ; jetons OAuth valables 1 heure, renouvellement par jeton à usage unique
+  (rotation, 30 jours) ; codes d'autorisation à usage unique (5 minutes) ;
+- **limitation du nombre de requêtes** : 120 requêtes/minute par connexion, plus des
+  limites par adresse IP sur l'authentification, l'enregistrement de clients et
+  l'obtention de jetons ;
+- `APP_URL` doit être l'adresse publique (https) : elle sert à annoncer les adresses OAuth.
+
+Comme pour l'agent IA, les codes de suppression en attente et les limites de débit sont
+gardés en mémoire : prévu pour une seule instance de Kanby.
+
 ## Administration
 
 Le compte admin a accès au menu **Admin** :
@@ -320,6 +368,7 @@ Le compte admin a accès au menu **Admin** :
 - **Réglages** : ouvrir ou fermer les inscriptions publiques d'un clic
   (fermées : seuls les admins créent les comptes) ;
 - **Agent IA** : fournisseur, modèle, clés, accès (voir [Agent IA](#agent-ia)) ;
+- accès **MCP** par compte (voir [Connecter Claude (MCP)](#connecter-claude-mcp)) ;
 - connexion avec Kosmy Board.
 
 ## Se connecter avec Kosmy Board (optionnel)
@@ -413,13 +462,13 @@ dans **Dashy** ou tout autre tableau de bord : voir [`NOTES.md`](./NOTES.md).
 
 ## Tests
 
-Kanby a trois niveaux de tests (188 tests au total) :
+Kanby a trois niveaux de tests :
 
 ```bash
 # 1. Tests unitaires (aucun prérequis)
 npm test
 
-# 2. Tests d'API (75 tests) — serveur Kanby démarré + sa base PostgreSQL
+# 2. Tests d'API — serveur Kanby démarré + sa base PostgreSQL
 KANBY_TEST_URL=http://localhost:3000 DATABASE_URL=... JWT_SECRET=... npm run test:api
 
 # 3. Tests de l'interface dans un vrai navigateur (17 scénarios)
@@ -434,7 +483,8 @@ Couverture : authentification, droits d'accès (membres, propriétaires,
 admins, étrangers au tableau), glisser-déposer réel à la souris, ordre des
 cartes après rechargement, fenêtre de carte, colonnes, filtre, notifications,
 thème clair/sombre, langue, téléphone, changement de mot de passe forcé,
-administration, widget.
+administration, widget, serveur MCP (accès par compte coupé par l'admin, isolation
+entre comptes, suppression en deux étapes, parcours OAuth complet).
 
 ---
 

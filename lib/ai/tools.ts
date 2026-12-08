@@ -753,12 +753,12 @@ const TOOLS: ToolDef[] = [
   {
     name: "admin_list_users",
     admin: true,
-    description: "Every account: id, name, email, role, active, AI agent access, number of boards.",
+    description: "Every account: id, name, email, role, active, AI agent access, MCP access, number of boards.",
     parameters: obj({}),
     async run(_a, { call }) {
       const { users } = await call<{ users: any[] }>("GET", "/api/admin/users");
       return json(
-        users.map((u) => ({ id: u.id, name: u.displayName, email: u.email, role: u.globalRole, active: u.active, aiAccess: u.aiAccess, boards: u._count?.ownedBoards })),
+        users.map((u) => ({ id: u.id, name: u.displayName, email: u.email, role: u.globalRole, active: u.active, aiAccess: u.aiAccess, mcpAccess: u.mcpAccess, boards: u._count?.ownedBoards })),
       );
     },
   },
@@ -791,17 +791,19 @@ const TOOLS: ToolDef[] = [
   {
     name: "admin_update_user",
     admin: true,
-    description: "Change an account: activate/deactivate, give/remove administrator rights, give/remove access to the AI agent. You cannot deactivate or demote the current user.",
-    parameters: obj({ userId: { type: "string" }, active: { type: "boolean" }, admin: { type: "boolean" }, aiAccess: { type: "boolean" } }, ["userId"]),
+    description:
+      "Change an account: activate/deactivate, give/remove administrator rights, give/remove access to the AI agent, enable/cut off MCP access (connecting Claude or another MCP client). You cannot deactivate or demote the current user.",
+    parameters: obj({ userId: { type: "string" }, active: { type: "boolean" }, admin: { type: "boolean" }, aiAccess: { type: "boolean" }, mcpAccess: { type: "boolean" } }, ["userId"]),
     async run(a, { call, t, turn }) {
       const body: Args = { userId: str(a, "userId") };
       if (optBool(a, "active") !== undefined) body.active = optBool(a, "active");
       if (optBool(a, "admin") !== undefined) body.globalRole = optBool(a, "admin") ? "ADMIN" : "USER";
       if (optBool(a, "aiAccess") !== undefined) body.aiAccess = optBool(a, "aiAccess");
+      if (optBool(a, "mcpAccess") !== undefined) body.mcpAccess = optBool(a, "mcpAccess");
       if (Object.keys(body).length === 1) throw new ToolInputError("Nothing to change.");
       const { user: u } = await call<{ user: any }>("PATCH", "/api/admin/users", { body });
       turn.actions.push(t("ai.act.userUpdated", { name: u.displayName }));
-      return json({ id: u.id, name: u.displayName, role: u.globalRole, active: u.active, aiAccess: u.aiAccess });
+      return json({ id: u.id, name: u.displayName, role: u.globalRole, active: u.active, aiAccess: u.aiAccess, mcpAccess: u.mcpAccess });
     },
   },
   {
@@ -853,6 +855,15 @@ const TOOLS: ToolDef[] = [
 /** Tools this user may use, given the admin's settings. */
 export function toolsFor(user: Pick<User, "globalRole">, s: Pick<AiSettingsData, "allowDelete" | "allowAdmin">): ToolDef[] {
   return TOOLS.filter((tool) => (!tool.deletes || s.allowDelete) && (!tool.admin || (s.allowAdmin && user.globalRole === "ADMIN")));
+}
+
+/**
+ * The tools Kanby's MCP server offers as they are (`lib/mcp/server.ts`):
+ * everything but the admin tools, deletions (MCP has its own two-step
+ * deletion) and open_page (there is no Kanby window to open it in).
+ */
+export function mcpSharedTools(): ToolDef[] {
+  return TOOLS.filter((tool) => !tool.admin && !tool.deletes && tool.name !== "open_page");
 }
 
 export const toolSpec = (tool: ToolDef): ToolSpec => ({ name: tool.name, description: tool.description, parameters: tool.parameters });

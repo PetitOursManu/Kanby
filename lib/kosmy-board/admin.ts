@@ -38,6 +38,7 @@ export type BoardAdminUserRow = {
   globalRole: "USER" | "ADMIN";
   active: boolean;
   aiAccess?: boolean;
+  mcpAccess?: boolean;
   createdAt: Date;
   _count: { ownedBoards: number };
 };
@@ -395,6 +396,7 @@ const usersSection: SectionDef = {
         { key: "role", label: t("kbAdmin.users.role") },
         { key: "status", label: t("kbAdmin.users.status") },
         { key: "ai", label: t("ai.admin.userBadge") },
+        { key: "mcp", label: t("mcp.admin.userBadge") },
         { key: "boards", label: t("kbAdmin.users.boards") },
         { key: "created", label: t("kbAdmin.users.created") },
       ],
@@ -409,13 +411,14 @@ const usersSection: SectionDef = {
             role: { text: admin ? t("admin.adminRole") : t("admin.userRole"), tone: admin ? "success" : "muted" },
             status: { text: u.active ? t("admin.active") : t("admin.inactive"), tone: u.active ? "success" : "danger" },
             ai: u.aiAccess ? { text: t("kbAdmin.ai.yes"), tone: "success" } : { text: t("kbAdmin.ai.no"), tone: "muted" },
+            mcp: u.mcpAccess ? { text: t("kbAdmin.ai.yes"), tone: "success" } : { text: t("kbAdmin.ai.no"), tone: "muted" },
             boards: u._count.ownedBoards,
             created: formatDate(u.createdAt, locale),
           },
           // Same as Kanby's admin: no self-demotion, self-deactivation or self-deletion.
           actions: self
-            ? [u.aiAccess ? "ai-off" : "ai-on", "reset-password"]
-            : [admin ? "remove-admin" : "make-admin", u.aiAccess ? "ai-off" : "ai-on", "reset-password", u.active ? "deactivate" : "activate", "delete"],
+            ? [u.aiAccess ? "ai-off" : "ai-on", u.mcpAccess ? "mcp-off" : "mcp-on", "reset-password"]
+            : [admin ? "remove-admin" : "make-admin", u.aiAccess ? "ai-off" : "ai-on", u.mcpAccess ? "mcp-off" : "mcp-on", "reset-password", u.active ? "deactivate" : "activate", "delete"],
         };
       }),
       rowActions: [
@@ -423,6 +426,8 @@ const usersSection: SectionDef = {
         { id: "remove-admin", label: t("admin.removeAdmin") },
         { id: "ai-on", label: t("ai.admin.grantAccess") },
         { id: "ai-off", label: t("ai.admin.revokeAccess") },
+        { id: "mcp-on", label: t("mcp.admin.grantAccess") },
+        { id: "mcp-off", label: t("mcp.admin.revokeAccess"), confirm: t("mcp.admin.revokeConfirm") },
         { id: "reset-password", label: t("admin.resetPassword"), confirm: t("kbAdmin.users.resetConfirm") },
         { id: "deactivate", label: t("admin.deactivate"), confirm: t("kbAdmin.users.deactivateConfirm") },
         { id: "activate", label: t("admin.activate") },
@@ -460,7 +465,7 @@ const usersSection: SectionDef = {
       };
     }
 
-    const known = ["make-admin", "remove-admin", "ai-on", "ai-off", "reset-password", "deactivate", "activate", "delete"];
+    const known = ["make-admin", "remove-admin", "ai-on", "ai-off", "mcp-on", "mcp-off", "reset-password", "deactivate", "activate", "delete"];
     if (!known.includes(action)) throw notFound(t);
     if (!row) throw new BoardAdminError(400, "invalid", t("kbAdmin.error.rowRequired"));
 
@@ -485,7 +490,9 @@ const usersSection: SectionDef = {
           ? { globalRole: "USER" }
           : action === "ai-on" || action === "ai-off"
             ? { aiAccess: action === "ai-on" }
-            : { active: action === "activate" };
+            : action === "mcp-on" || action === "mcp-off"
+              ? { mcpAccess: action === "mcp-on" }
+              : { active: action === "activate" };
     const r = await deps.admin.updateUser(me.id, { userId: row, ...change });
     if (!r.ok) throw fromResult(r, t);
     return { message: t("kbAdmin.users.updated", { name: r.value.displayName }) };

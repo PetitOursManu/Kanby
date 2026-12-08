@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarDays, KanbanSquare, Plus, User, Users } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { SingleLineTextarea } from "@/components/SingleLineTextarea";
 import { useToast } from "@/components/Toast";
 import { apiPost } from "@/lib/client-api";
 import { cn } from "@/lib/utils";
@@ -164,13 +165,13 @@ function CreateBoardModal({ open, onClose }: { open: boolean; onClose: () => voi
           <label htmlFor="board-name" className="label">
             {t("boards.newModal.name")}
           </label>
-          <input
+          <SingleLineTextarea
             id="board-name"
             data-autofocus
             className="input"
             maxLength={120}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             placeholder={t("boards.newModal.namePlaceholder")}
           />
         </div>

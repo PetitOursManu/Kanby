@@ -6,6 +6,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowLeft, ArrowRight, Check, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "@/components/Menu";
+import { SingleLineTextarea } from "@/components/SingleLineTextarea";
 import { SortableCard } from "@/components/board/SortableCard";
 import { columnDot } from "@/components/board/LabelChip";
 import { LABEL_COLORS } from "@/lib/constants";
@@ -115,20 +116,20 @@ export function BoardColumn({
         )}
         <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: columnDot(column.kind, column.color) }} />
         {renaming ? (
-          <input
+          <SingleLineTextarea
             autoFocus
             value={name}
             maxLength={80}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
             onBlur={commitRename}
+            onEnter={commitRename}
             onKeyDown={(e) => {
-              if (e.key === "Enter") commitRename();
               if (e.key === "Escape") {
                 setName(column.name);
                 setRenaming(false);
               }
             }}
-            className="input h-7 min-w-0 flex-1 px-2 py-0 text-[13.5px] font-semibold"
+            className="input h-7 min-w-0 flex-1 px-2 py-[3px] text-[13.5px] font-semibold"
             aria-label={t("board.renameColumn")}
           />
         ) : (

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlignLeft, CalendarClock, Flag, CalendarDays, Check, CheckSquare, Columns3, Forward, MessageSquare, Plus, Tag, Trash2, UserRound, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { SingleLineTextarea } from "@/components/SingleLineTextarea";
 import { Avatar } from "@/components/Avatar";
 import { LabelChip } from "@/components/board/LabelChip";
 import { useConfirm } from "@/components/Confirm";
@@ -411,13 +412,13 @@ export function CardModal({
                     addItem();
                   }}
                 >
-                  <input
+                  <SingleLineTextarea
                     value={newItem}
                     maxLength={500}
-                    onChange={(e) => setNewItem(e.target.value)}
+                    onValueChange={setNewItem}
                     placeholder={t("card.checklistPlaceholder")}
                     aria-label={t("card.checklistPlaceholder")}
-                    className="input h-9 py-0"
+                    className="input h-9 py-[7px]"
                   />
                   <button type="submit" disabled={!newItem.trim() || busy === "item"} className="btn-secondary shrink-0" aria-label={t("board.add")}>
                     <Plus size={16} />

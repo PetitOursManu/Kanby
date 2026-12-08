@@ -204,6 +204,31 @@ describe("boards and cards", () => {
     await ctx.close();
   });
 
+  it("one-line prose fields are textareas (for spell checkers) that still act like inputs", async () => {
+    const u = await createUser();
+    const { board, columns } = await createBoard(u);
+    await createCard(u, columns[0].id, "Carte");
+    const { ctx, page, errors } = await signedIn(u);
+    await page.goto(`${BASE}/boards/${board.id}`);
+    await page.locator(cardSel("Carte")).click();
+    const dialog = page.getByRole("dialog");
+    const field = dialog.getByLabel(/Ajouter une sous-tâche|Add a sub-task/);
+    expect(await field.evaluate((e) => e.tagName)).toBe("TEXTAREA");
+    const items = dialog.getByRole("checkbox");
+    // Enter on an empty field submits nothing, as with a disabled submit button.
+    await field.press("Enter");
+    await page.waitForTimeout(300);
+    expect(await items.count()).toBe(0);
+    // Pasted line breaks become spaces; Enter adds the item and never inserts a line break.
+    await field.fill("Ligne 1\nLigne 2");
+    expect(await field.inputValue()).toBe("Ligne 1 Ligne 2");
+    await field.press("Enter");
+    await dialog.getByRole("checkbox", { name: "Ligne 1 Ligne 2" }).waitFor();
+    expect(await field.inputValue()).toBe("");
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+
   it("opens a card from a ?card= link and from the keyboard", async () => {
     const u = await createUser();
     const { board, columns } = await createBoard(u);
@@ -231,7 +256,7 @@ describe("boards and cards", () => {
     // Rename the first column through its menu.
     await page.locator(`#col-${columns[0].id}`).getByRole("button", { name: /Options de la colonne|Options for column/ }).click();
     await page.getByRole("menuitem", { name: /Renommer|Rename/ }).click();
-    const input = page.locator(`#col-${columns[0].id} input`);
+    const input = page.locator(`#col-${columns[0].id} textarea`);
     await input.fill("Idées");
     await input.press("Enter");
     await page.waitForTimeout(300);

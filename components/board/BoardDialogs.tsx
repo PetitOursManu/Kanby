@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, Pencil, Search, Trash2, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
+import { SingleLineTextarea } from "@/components/SingleLineTextarea";
 import { Avatar } from "@/components/Avatar";
 import { LabelChip } from "@/components/board/LabelChip";
 import { useConfirm } from "@/components/Confirm";
@@ -381,7 +382,7 @@ export function NameDialog({
         <label className="label" htmlFor="name-dialog-input">
           {label}
         </label>
-        <input id="name-dialog-input" data-autofocus value={value} maxLength={maxLength} onChange={(e) => setValue(e.target.value)} className="input" />
+        <SingleLineTextarea id="name-dialog-input" data-autofocus value={value} maxLength={maxLength} onValueChange={setValue} className="input" />
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>
             {t("common.cancel")}

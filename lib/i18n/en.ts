@@ -649,6 +649,7 @@ export const en: Record<string, string> = {
   "ai.widget.suggest3": "Summarize this board",
   "ai.widget.openCard": "Open task: {title}",
   "ai.widget.openCardHint": "The assistant knows you are in this task: just say \"this task\".",
+  "ai.widget.aboutCard": "About: {title}",
   "ai.widget.suggestCard1": "Summarize this task",
   "ai.widget.suggestCard2": "Split this task into subtasks",
   "ai.widget.suggestCard3": "Improve this task's description",

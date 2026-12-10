@@ -501,7 +501,7 @@ describe("AI assistant inside a task", () => {
       });
       await page.goto(`${BASE}/boards/${board.id}?card=${c.id}`);
       await page.getByRole("button", { name: /Demander à l.assistant|Ask the assistant/ }).click();
-      const panel = page.locator("[data-above-modals]");
+      const panel = page.locator("div[data-above-modals]");
       await panel.getByText(/Tâche ouverte : Préparer la salle|Open task: Préparer la salle/).waitFor();
       await panel.getByRole("button", { name: /Résume cette tâche|Summarize this task/ }).waitFor();
       const input = panel.getByRole("textbox");
@@ -513,6 +513,17 @@ describe("AI assistant inside a task", () => {
       // Escape in the assistant closes the assistant, not the task.
       await input.press("Escape");
       await panel.waitFor({ state: "detached" });
+      await page.getByRole("dialog").getByLabel(/Titre de la carte|Card title/).waitFor();
+      // The round assistant button stays above the open task: a click reaches it (it is not under the backdrop).
+      await page.locator("button[data-above-modals]").click();
+      await panel.getByRole("textbox").fill("Et ensuite ?");
+      await panel.getByRole("textbox").press("Enter");
+      await panel.locator("strong", { hasText: "cette tâche" }).nth(1).waitFor();
+      expect(sent).toHaveLength(2);
+      expect(sent[1].context).toMatchObject({ boardId: board.id, cardId: c.id });
+      // Each message says which task it was about.
+      expect(await panel.getByText(/À propos de : Préparer la salle|About: Préparer la salle/).count()).toBe(2);
+      // The task is still open behind it.
       await page.getByRole("dialog").getByLabel(/Titre de la carte|Card title/).waitFor();
       expect(errors).toEqual([]);
     } finally {

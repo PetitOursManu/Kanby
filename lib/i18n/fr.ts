@@ -649,6 +649,7 @@ export const fr: Record<string, string> = {
   "ai.widget.suggest3": "Résume ce tableau",
   "ai.widget.openCard": "Tâche ouverte : {title}",
   "ai.widget.openCardHint": "L'assistant sait que vous êtes dans cette tâche : dites simplement « cette tâche ».",
+  "ai.widget.aboutCard": "À propos de : {title}",
   "ai.widget.suggestCard1": "Résume cette tâche",
   "ai.widget.suggestCard2": "Découpe cette tâche en sous-tâches",
   "ai.widget.suggestCard3": "Améliore la description de cette tâche",

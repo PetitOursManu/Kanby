@@ -96,7 +96,23 @@ const ready = (o: Row = {}) => ({
 beforeEach(() => {
   db.ai = null;
   db.boards = [{ id: "b1", name: "Roadmap", ownerId: "u1" }];
-  db.cards = [{ id: "c1", title: "Write the README", boardId: "b1" }];
+  db.cards = [
+    {
+      id: "c1",
+      title: "Write the README",
+      boardId: "b1",
+      description: "Explain **install** and the API.",
+      dueDate: new Date("2026-12-12T00:00:00Z"),
+      priority: 3,
+      completedAt: null,
+      column: { name: "En cours", kind: "IN_PROGRESS" },
+      assignee: { displayName: "Léa" },
+      labels: [{ label: { name: "Docs" } }],
+      checklist: [{ text: "Install", done: true }, { text: "API", done: false }],
+      comments: [{ text: "Plus court", createdAt: new Date("2026-12-09T10:00:00Z"), author: { displayName: "Marc" } }],
+      _count: { comments: 1 },
+    },
+  ];
   db.columns = [{ id: "col-done", name: "Done", boardId: "b1" }];
   routes.calls = [];
   routes.answers = {};
@@ -227,6 +243,20 @@ describe("chat", () => {
     expect(dyn).toMatch(/^Today is \w+ \d{4}-\d{2}-\d{2}\./);
     expect(dyn).toContain('board "Roadmap" open (boardId b1)');
     expect(dyn).toContain('card "Write the README"');
+    // The open card's content is in the prompt, so the agent can answer without asking which task.
+    const open = JSON.parse(/<open_card>(.*)<\/open_card>/s.exec(dyn)![1]);
+    expect(open).toMatchObject({
+      id: "c1",
+      column: "En cours (IN_PROGRESS)",
+      due: "2026-12-12",
+      priority: 3,
+      assignee: "Léa",
+      labels: ["Docs"],
+      description: "Explain **install** and the API.",
+      checklist: ["[x] Install", "[ ] API"],
+      comments: [{ author: "Marc", at: "2026-12-09", text: "Plus court" }],
+    });
+    expect(open.olderComments).toBeUndefined();
     expect(script.seen[0].system.stable).toContain("reply in French");
   });
 

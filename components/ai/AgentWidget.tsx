@@ -29,6 +29,8 @@ type Msg = {
   reveals?: Reveal[];
   /** Error shown in the thread, never sent back to the model. */
   error?: boolean;
+  /** The task that was open when the user wrote this message. */
+  card?: { id: string; title: string };
 };
 type ChatReply = {
   reply: string;
@@ -210,12 +212,20 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
   async function send(text: string) {
     const content = text.trim();
     if (!content || busy) return;
-    const next: Msg[] = [...messages, { role: "user", content }];
+    const current = getOpenCard();
+    const next: Msg[] = [...messages, { role: "user", content, ...(current ? { card: { id: current.id, title: current.title } } : {}) }];
     setMessages(next);
     setInput("");
     setBusy(true);
     try {
-      const sent = next.filter((m) => !m.error).slice(-MAX_SENT).map((m) => ({ role: m.role, content: m.content }));
+      // A message written while another task was open says so, so the agent doesn't mix the tasks up.
+      const sent = next
+        .filter((m) => !m.error)
+        .slice(-MAX_SENT)
+        .map((m) => ({
+          role: m.role,
+          content: m.role === "user" && m.card && m.card.id !== current?.id ? `[About the task "${m.card.title}"]\n${m.content}` : m.content,
+        }));
       const r = await apiPost<ChatReply>("/api/ai/chat", { messages: sent, context: pageContext() });
       setMessages((list) => [
         ...list,
@@ -308,8 +318,14 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
 
               {messages.map((m, i) =>
                 m.role === "user" ? (
-                  <div key={i} className="flex justify-end">
+                  <div key={i} className="flex flex-col items-end gap-0.5">
                     <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-3 py-2 text-on-accent">{m.content}</div>
+                    {m.card && (
+                      <p className="flex max-w-[85%] items-center gap-1 text-[11.5px] text-faint">
+                        <SquareCheckBig size={11} className="shrink-0" />
+                        <span className="truncate">{t("ai.widget.aboutCard", { title: m.card.title })}</span>
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div key={i} className="max-w-[92%] space-y-2">
@@ -417,14 +433,16 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
         )}
       </AnimatePresence>
 
+      {/* Above an open task (z-55 > the dialogs' z-50), so the assistant stays one click away. */}
       <button
         type="button"
+        data-above-modals=""
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-label={open ? t("ai.widget.close") : t("ai.widget.open", { name })}
         title={open ? t("ai.widget.close") : name}
         className={cn(
-          "fixed bottom-4 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-accent text-on-accent shadow-pop transition-transform hover:scale-105 hover:bg-accent-hover sm:bottom-5 sm:right-5",
+          "fixed bottom-4 right-4 z-[55] flex h-12 w-12 items-center justify-center rounded-full bg-accent text-on-accent shadow-pop transition-transform hover:scale-105 hover:bg-accent-hover sm:bottom-5 sm:right-5",
           open && "max-sm:hidden",
         )}
       >

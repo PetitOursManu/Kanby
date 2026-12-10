@@ -1,13 +1,23 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCircle2, Copy, Loader2, SendHorizontal, Sparkles, SquarePen, Trash2, X } from "lucide-react";
+import { Check, CheckCircle2, Copy, Loader2, SendHorizontal, Sparkles, SquareCheckBig, SquarePen, Trash2, X } from "lucide-react";
 import { ApiError, apiPost } from "@/lib/client-api";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/client";
-import { KANBY_REFRESH_EVENT } from "@/lib/ai/events";
+import {
+  KANBY_ASSISTANT_EVENT,
+  KANBY_OPEN_ASSISTANT_EVENT,
+  KANBY_OPEN_CARD_EVENT,
+  KANBY_REFRESH_EVENT,
+  getAssistantName,
+  getOpenCard,
+  setAssistantName,
+  type OpenCard,
+} from "@/lib/ai/events";
+import { FormattedInline } from "@/components/RichText";
 
 type Confirmation = { id: string; title: string; detail: string; state?: "pending" | "busy" | "done" | "cancelled" | "error"; result?: string };
 type Reveal = { label: string; value: string };
@@ -31,19 +41,19 @@ type ChatReply = {
 
 const MAX_SENT = 30;
 
-/** The page the user is on, so "this board" / "this card" mean something to the agent. */
+/** The page the user is on, and the task open on it, so "this board" / "this task" mean something to the agent. */
 function pageContext() {
   const path = window.location.pathname;
+  const open = getOpenCard();
+  if (open) return { path, boardId: open.boardId, cardId: open.id };
   const board = /^\/boards\/([\w-]+)/.exec(path)?.[1];
   const card = new URLSearchParams(window.location.search).get("card") ?? undefined;
   return { path, boardId: board, cardId: board ? card : undefined };
 }
 
-/** Bold (**text**) inside a line. */
+/** **bold**, *italic* and __underline__ inside a line. */
 function inline(text: string) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) =>
-    /^\*\*[^*]+\*\*$/.test(part) ? <strong key={i} className="font-semibold">{part.slice(2, -2)}</strong> : <Fragment key={i}>{part}</Fragment>,
-  );
+  return <FormattedInline text={text} />;
 }
 
 /** A tiny, safe Markdown subset: paragraphs, "- " lists, **bold**. */
@@ -93,6 +103,18 @@ function CopyButton({ value }: { value: string }) {
   );
 }
 
+/** The assistant's name when it is available on this page, else null. */
+export function useAssistantName(): string | null {
+  return useSyncExternalStore(
+    (cb) => {
+      window.addEventListener(KANBY_ASSISTANT_EVENT, cb);
+      return () => window.removeEventListener(KANBY_ASSISTANT_EVENT, cb);
+    },
+    getAssistantName,
+    () => null,
+  );
+}
+
 export function AgentWidget({ name, userId }: { name: string; userId: string }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -105,6 +127,39 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const loaded = useRef(false);
+  const [openCard, setOpenCardState] = useState<OpenCard | null>(null);
+
+  // The task open on screen (the assistant works on it when the user says "this task").
+  useEffect(() => {
+    const sync = () => setOpenCardState(getOpenCard());
+    sync();
+    window.addEventListener(KANBY_OPEN_CARD_EVENT, sync);
+    return () => window.removeEventListener(KANBY_OPEN_CARD_EVENT, sync);
+  }, []);
+
+  // Other parts of the page (a task's "Ask the assistant" button) can open the window.
+  useEffect(() => {
+    const show = () => {
+      setOpen(true);
+      setTimeout(() => inputRef.current?.focus(), 60);
+    };
+    window.addEventListener(KANBY_OPEN_ASSISTANT_EVENT, show);
+    return () => window.removeEventListener(KANBY_OPEN_ASSISTANT_EVENT, show);
+  }, []);
+
+  const hidden = !!pathname?.startsWith("/widget");
+  useEffect(() => {
+    setAssistantName(hidden ? null : name);
+    return () => setAssistantName(null);
+  }, [name, hidden]);
+
+  // The message field grows with its text, from 3 lines up to about 10.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(240, Math.max(84, el.scrollHeight + 2))}px`;
+  }, [input, open]);
 
   // The conversation survives page changes (this tab only). Temporary passwords are never stored.
   useEffect(() => {
@@ -203,9 +258,11 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
     inputRef.current?.focus();
   }
 
-  const suggestions = [t("ai.widget.suggest1"), t("ai.widget.suggest2"), t("ai.widget.suggest3")];
+  const suggestions = openCard
+    ? [t("ai.widget.suggestCard1"), t("ai.widget.suggestCard2"), t("ai.widget.suggestCard3")]
+    : [t("ai.widget.suggest1"), t("ai.widget.suggest2"), t("ai.widget.suggest3")];
   // Not on the widget page or the auth pages (the shell isn't there anyway).
-  if (pathname?.startsWith("/widget")) return null;
+  if (hidden) return null;
 
   return (
     <>
@@ -213,13 +270,14 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
         {open && (
           <motion.div
             ref={panelRef}
+            data-above-modals=""
             role="dialog"
             aria-label={name}
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.16 }}
-            className="fixed inset-x-2 bottom-2 top-16 z-40 flex flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop sm:inset-auto sm:bottom-20 sm:right-5 sm:h-[min(620px,calc(100dvh-7rem))] sm:w-[400px]"
+            className="fixed inset-x-2 bottom-2 top-16 z-[55] flex flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop sm:inset-auto sm:bottom-20 sm:right-5 sm:h-[min(680px,calc(100dvh-7rem))] sm:w-[420px]"
           >
             <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent-soft text-accent-fg">
@@ -321,6 +379,13 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
               )}
             </div>
 
+            {openCard && (
+              <div className="flex shrink-0 items-center gap-1.5 border-t border-line bg-accent-soft px-3 py-1.5 text-[12.5px] text-accent-fg" title={t("ai.widget.openCardHint")}>
+                <SquareCheckBig size={14} className="shrink-0" />
+                <span className="min-w-0 truncate">{t("ai.widget.openCard", { title: openCard.title })}</span>
+              </div>
+            )}
+
             <form
               className="flex shrink-0 items-end gap-2 border-t border-line p-2.5"
               onSubmit={(e) => {
@@ -330,7 +395,7 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
             >
               <textarea
                 ref={inputRef}
-                rows={1}
+                rows={3}
                 value={input}
                 maxLength={12000}
                 onChange={(e) => setInput(e.target.value)}
@@ -342,10 +407,9 @@ export function AgentWidget({ name, userId }: { name: string; userId: string }) 
                 }}
                 placeholder={t("ai.widget.placeholder")}
                 aria-label={t("ai.widget.placeholder")}
-                className="input max-h-32 min-h-[38px] resize-none py-2"
-                style={{ height: Math.min(128, 38 + Math.max(0, input.split("\n").length - 1) * 20) }}
+                className="input min-h-[84px] resize-none py-2 text-[14px] leading-relaxed"
               />
-              <button type="submit" className="btn-primary h-[38px] w-[38px] shrink-0 px-0" disabled={busy || !input.trim()} aria-label={t("ai.widget.send")} title={t("ai.widget.send")}>
+              <button type="submit" className="btn-primary h-10 w-10 shrink-0 px-0" disabled={busy || !input.trim()} aria-label={t("ai.widget.send")} title={t("ai.widget.send")}>
                 <SendHorizontal size={16} />
               </button>
             </form>

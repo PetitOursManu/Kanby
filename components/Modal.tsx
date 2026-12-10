@@ -47,6 +47,8 @@ export function Modal({
     openModals.push(me);
     const onKey = (e: KeyboardEvent) => {
       if (openModals[openModals.length - 1] !== me) return;
+      // Keys typed in a window that floats above the dialogs (the AI assistant) are not for the dialog.
+      if ((document.activeElement as HTMLElement | null)?.closest?.("[data-above-modals]")) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onCloseRef.current();

@@ -6,7 +6,7 @@
  * Needs the `playwright` package and its Chromium (npx playwright install chromium).
  */
 import { createRequire } from "node:module";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { BASE, prisma, createUser, createBoard, createCard, addMember, api, cardOrder, type TestUser } from "../api/helpers";
 
@@ -412,6 +412,112 @@ describe("admin settings", () => {
       await page.waitForFunction(() => document.querySelector("[role=switch]")?.getAttribute("aria-checked") === "true");
     } finally {
       await api("/api/admin/settings", { as: admin, method: "PATCH", body: { allowRegistration: true } });
+      await ctx.close();
+    }
+  });
+});
+
+describe("text formatting", () => {
+  it("bold, italic and underline in the description and comments, kept as text with markers", async () => {
+    const u = await createUser();
+    const { board, columns } = await createBoard(u);
+    const c = await createCard(u, columns[0].id, "Mise en forme");
+    const { ctx, page, errors } = await signedIn(u);
+    await page.goto(`${BASE}/boards/${board.id}?card=${c.id}`);
+    const dialog = page.getByRole("dialog");
+    const desc = dialog.getByRole("textbox", { name: "Description" });
+    await desc.click();
+    await page.keyboard.type("Bonjour ");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.type("gras");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.type(" et ");
+    await dialog.getByRole("button", { name: /^(Italique|Italic)$/ }).first().click();
+    await page.keyboard.type("penché");
+    await dialog.getByRole("button", { name: /^(Italique|Italic)$/ }).first().click();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+u");
+    await page.keyboard.type("souligné");
+    await page.keyboard.press("Control+u");
+    await page.keyboard.type(" 2*3");
+    // Leaving the field saves it.
+    await dialog.getByLabel(/Titre de la carte|Card title/).click();
+    const expected = "Bonjour **gras** et *penché*\n__souligné__ 2\\*3";
+    await vi.waitFor(async () => expect((await prisma.card.findUnique({ where: { id: c.id } }))?.description).toBe(expected), { timeout: 5000 });
+
+    // Pasted text comes in without its styles.
+    await desc.click();
+    await page.keyboard.press("End");
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/html", "<b style='color:red'>HTML</b><img src=x>");
+      dt.setData("text/plain", " collé");
+      document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await desc.locator("img").count()).toBe(0);
+
+    // Shown formatted after a reload.
+    await page.reload();
+    const again = page.getByRole("dialog").getByRole("textbox", { name: "Description" });
+    await again.locator("b", { hasText: "gras" }).waitFor();
+    await again.locator("i", { hasText: "penché" }).waitFor();
+    await again.locator("u", { hasText: "souligné" }).waitFor();
+
+    // Comments.
+    const comment = page.getByRole("dialog").getByRole("textbox", { name: /Écrire un commentaire|Write a comment/ });
+    await comment.click();
+    await page.keyboard.type("Salut ");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.type("toi");
+    await page.getByRole("dialog").getByRole("button", { name: /^(Envoyer|Send)$/ }).click();
+    await page.getByRole("dialog").locator("li strong", { hasText: "toi" }).waitFor();
+    const saved = await prisma.comment.findFirst({ where: { cardId: c.id } });
+    expect(saved?.text).toBe("Salut **toi**");
+    expect(await comment.textContent()).toBe("");
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+});
+
+describe("AI assistant inside a task", () => {
+  it("opens from the task, knows the open task, and Escape only closes the assistant", async () => {
+    const before = await prisma.aiSettings.findUnique({ where: { id: 1 } });
+    await prisma.aiSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1, enabled: true, access: "all", provider: "ollama", models: { ollama: "test-model" } },
+      update: { enabled: true, access: "all", provider: "ollama", models: { ollama: "test-model" } },
+    });
+    const u = await createUser();
+    const { ctx, page, errors } = await signedIn(u);
+    try {
+      const { board, columns } = await createBoard(u);
+      const c = await createCard(u, columns[0].id, "Préparer la salle");
+      const sent: any[] = [];
+      await page.route("**/api/ai/chat", async (route) => {
+        sent.push(route.request().postDataJSON());
+        await route.fulfill({
+          json: { reply: "Je regarde **cette tâche**.", actions: [], confirmations: [], reveals: [], navigate: null, changed: false },
+        });
+      });
+      await page.goto(`${BASE}/boards/${board.id}?card=${c.id}`);
+      await page.getByRole("button", { name: /Demander à l.assistant|Ask the assistant/ }).click();
+      const panel = page.locator("[data-above-modals]");
+      await panel.getByText(/Tâche ouverte : Préparer la salle|Open task: Préparer la salle/).waitFor();
+      await panel.getByRole("button", { name: /Résume cette tâche|Summarize this task/ }).waitFor();
+      const input = panel.getByRole("textbox");
+      expect((await input.boundingBox())!.height).toBeGreaterThanOrEqual(80);
+      await input.fill("Qu'est-ce qu'il reste à faire ?");
+      await input.press("Enter");
+      await panel.locator("strong", { hasText: "cette tâche" }).waitFor();
+      expect(sent[0].context).toMatchObject({ boardId: board.id, cardId: c.id });
+      // Escape in the assistant closes the assistant, not the task.
+      await input.press("Escape");
+      await panel.waitFor({ state: "detached" });
+      await page.getByRole("dialog").getByLabel(/Titre de la carte|Card title/).waitFor();
+      expect(errors).toEqual([]);
+    } finally {
+      if (before) await prisma.aiSettings.update({ where: { id: 1 }, data: before as any });
+      else await prisma.aiSettings.delete({ where: { id: 1 } });
       await ctx.close();
     }
   });

@@ -62,6 +62,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 const id = (what: string) => ({ type: "string", description: `Identifier of the ${what} (from another tool's result).` });
 const COLOR_KEYS = LABEL_COLORS.map((c) => c.key);
 const color = { type: "string", enum: COLOR_KEYS, description: "Color name." };
+const FORMAT_HINT = "Plain text. It may use **bold**, *italic* and __underline__ (shown formatted to the user); write \\* for a literal star.";
 const dueDate = { type: ["string", "null"], description: "Due date YYYY-MM-DD, or null to clear it." };
 const priority = { type: "integer", minimum: 0, maximum: 4, description: "Importance: 0 none, 1 low, 2 medium, 3 high, 4 urgent." };
 const date = { type: "string", description: "A day, YYYY-MM-DD." };
@@ -377,7 +378,7 @@ const TOOLS: ToolDef[] = [
       {
         columnId: id("column"),
         title: { type: "string" },
-        description: { type: "string" },
+        description: { type: "string", description: FORMAT_HINT },
         dueDate,
         priority,
         assigneeId: { type: "string", description: "User id of a board member." },
@@ -412,7 +413,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "update_card",
     description: "Change a card's title, description, due date or importance. Only give the fields that change.",
-    parameters: obj({ cardId: id("card"), title: { type: "string" }, description: { type: ["string", "null"] }, dueDate, priority }, ["cardId"]),
+    parameters: obj({ cardId: id("card"), title: { type: "string" }, description: { type: ["string", "null"], description: FORMAT_HINT }, dueDate, priority }, ["cardId"]),
     async run(a, { call, t, turn }) {
       const body: Args = {};
       if (optStr(a, "title")) body.title = optStr(a, "title");
@@ -658,7 +659,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "add_comment",
     description: "Post a comment on a card, signed with the user's name. Write it only when the user asks for a comment.",
-    parameters: obj({ cardId: id("card"), text: { type: "string" } }, ["cardId", "text"]),
+    parameters: obj({ cardId: id("card"), text: { type: "string", description: FORMAT_HINT } }, ["cardId", "text"]),
     async run(a, { call, t, turn }) {
       const { comment } = await call<{ comment: any }>("POST", "/api/comments", { body: { cardId: str(a, "cardId"), text: str(a, "text") } });
       turn.actions.push(t("ai.act.commentAdded"));

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlignLeft, CalendarClock, Flag, CalendarDays, Check, CheckSquare, Columns3, Forward, MessageSquare, Plus, Tag, Trash2, UserRound, X } from "lucide-react";
+import { AlignLeft, Sparkles, CalendarClock, Flag, CalendarDays, Check, CheckSquare, Columns3, Forward, MessageSquare, Plus, Tag, Trash2, UserRound, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { SingleLineTextarea } from "@/components/SingleLineTextarea";
 import { Avatar } from "@/components/Avatar";
@@ -10,7 +10,9 @@ import { useConfirm } from "@/components/Confirm";
 import { useToast } from "@/components/Toast";
 import { LABEL_COLORS, PRIORITIES } from "@/lib/constants";
 import { ApiError, api, apiDelete, apiPatch, apiPost } from "@/lib/client-api";
-import { KANBY_REFRESH_EVENT } from "@/lib/ai/events";
+import { KANBY_REFRESH_EVENT, openAssistant, setOpenCard } from "@/lib/ai/events";
+import { useAssistantName } from "@/components/ai/AgentWidget";
+import { FormattedText, RichTextEditor } from "@/components/RichText";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n/client";
 import { dueState, formatDateTime, toDateInput, timeAgo } from "@/lib/format";
@@ -83,6 +85,7 @@ export function CardModal({
   const [transferOpen, setTransferOpen] = useState(false);
   const [historyCount, setHistoryCount] = useState(0);
   const periodLabel = usePeriodLabel();
+  const assistant = useAssistantName();
   const titleRef = useRef<HTMLTextAreaElement>(null);
   // Latest card, so async callbacks never write back a stale copy.
   const cardRef = useRef<CardDetail | null>(null);
@@ -124,6 +127,15 @@ export function CardModal({
     window.addEventListener(KANBY_REFRESH_EVENT, reload);
     return () => window.removeEventListener(KANBY_REFRESH_EVENT, reload);
   }, [cardId, onClose]);
+
+  // Tell the AI assistant which task is open, so "this task" needs no explanation.
+  const openId = card?.id;
+  const openBoard = card?.boardId;
+  const openTitle = card?.title;
+  useEffect(() => {
+    if (openId && openBoard) setOpenCard({ id: openId, boardId: openBoard, title: openTitle ?? "" });
+  }, [openId, openBoard, openTitle]);
+  useEffect(() => () => setOpenCard(null), []);
 
   // Auto-grow the title field.
   useEffect(() => {
@@ -345,20 +357,23 @@ export function CardModal({
               <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-fg">
                 <AlignLeft size={15} className="text-muted" /> {t("card.description")}
               </h3>
-              <textarea
-                value={description}
-                rows={4}
-                maxLength={20000}
-                readOnly={!canEdit}
-                onChange={(e) => setDescription(e.target.value)}
-                onBlur={saveDescription}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.target as HTMLTextAreaElement).blur();
-                }}
-                placeholder={canEdit ? t("card.descriptionPlaceholder") : ""}
-                className="input min-h-[6rem] resize-y leading-relaxed"
-                aria-label={t("card.description")}
-              />
+              {canEdit ? (
+                <RichTextEditor
+                  value={description}
+                  onChange={(text) => setDescription(text.slice(0, 20000))}
+                  onBlur={saveDescription}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.target as HTMLDivElement).blur();
+                  }}
+                  placeholder={t("card.descriptionPlaceholder")}
+                  ariaLabel={t("card.description")}
+                  className="min-h-[6rem] max-h-[50vh]"
+                />
+              ) : description ? (
+                <FormattedText text={description} className="rounded-lg bg-sunken px-3 py-2 text-sm leading-relaxed text-fg" />
+              ) : (
+                <p className="text-sm text-faint">{t("card.noDescription")}</p>
+              )}
             </section>
 
             <section>
@@ -452,7 +467,7 @@ export function CardModal({
                           </button>
                         )}
                       </div>
-                      <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-fg">{c.text}</p>
+                      <FormattedText text={c.text} className="mt-0.5 text-sm text-fg" />
                     </div>
                   </li>
                 ))}
@@ -467,11 +482,9 @@ export function CardModal({
                 >
                   <Avatar name={currentUser.displayName} url={currentUser.avatarUrl} size={28} />
                   <div className="min-w-0 flex-1">
-                    <textarea
+                    <RichTextEditor
                       value={comment}
-                      rows={2}
-                      maxLength={5000}
-                      onChange={(e) => setComment(e.target.value)}
+                      onChange={(text) => setComment(text.slice(0, 5000))}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                           e.preventDefault();
@@ -479,8 +492,8 @@ export function CardModal({
                         }
                       }}
                       placeholder={t("card.commentPlaceholder")}
-                      aria-label={t("card.commentPlaceholder")}
-                      className="input resize-y"
+                      ariaLabel={t("card.commentPlaceholder")}
+                      className="min-h-[3.5rem] max-h-64"
                     />
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <span className="hidden text-xs text-faint sm:inline">{t("card.ctrlEnter")}</span>
@@ -679,6 +692,12 @@ export function CardModal({
               </p>
               <DateHistoryList boardId={boardId} cardId={card.id} hideTitle onLoaded={setHistoryCount} reloadKey={card.dueDate} />
             </div>
+
+            {assistant && (
+              <button type="button" onClick={openAssistant} className="btn-secondary btn-sm w-full" title={`${assistant} — ${t("card.askAssistantHint")}`}>
+                <Sparkles size={14} /> {t("card.askAssistant")}
+              </button>
+            )}
 
             {canEdit && transfer && (
               <button

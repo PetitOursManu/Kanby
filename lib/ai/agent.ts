@@ -116,7 +116,10 @@ export async function dynamicPrompt(user: User, ctx: ChatContext, now = new Date
       where = `The user has the board "${board.name}" open (boardId ${board.id}).`;
       if (ctx.cardId) {
         const card = await prisma.card.findFirst({ where: { id: ctx.cardId, boardId: board.id }, select: { id: true, title: true } });
-        if (card) where += ` The card "${card.title}" is open on top of it (cardId ${card.id}).`;
+        if (card)
+          where +=
+            ` The card "${card.title}" is open on top of it (cardId ${card.id}).` +
+            ` When the user says "this task", "this card", "here" or asks about a task without naming one, they mean this card: use its cardId without asking which task, and read it with get_card when you need its content.`;
       }
     }
   }
